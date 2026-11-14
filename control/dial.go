@@ -7,6 +7,7 @@ package control
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"net/netip"
 
@@ -20,6 +21,7 @@ import (
 
 type proxyDialParam struct {
 	Outbound    consts.OutboundIndex
+	Must        bool
 	Domain      string
 	Mac         [6]uint8
 	Dscp        uint8
@@ -32,11 +34,13 @@ type proxyDialParam struct {
 }
 
 type proxyDialResult struct {
+	OutboundIndex           consts.OutboundIndex
 	Outbound                *ob.DialerGroup
 	Dialer                  *dialer.Dialer
 	DialTarget              string
 	Network                 string
 	Mark                    uint32
+	Must                    bool
 	SniffedDomain           string
 	IsDialIp                bool
 	OrigNetworkType         string
@@ -100,12 +104,13 @@ func endpointNetworkTypeForSelection(requestedNetworkType *dialer.NetworkType, a
 	return &endpointType
 }
 
-func (c *ControlPlane) chooseProxyDialer(ctx context.Context, p *proxyDialParam) (*proxyDialResult, error) {
+func (c *ControlPlane) chooseProxyDialer(p *proxyDialParam) (*proxyDialResult, error) {
 	outboundIndex := p.Outbound
 	domain := p.Domain
 	src := p.Src
 	dst := p.Dest
 	mark := p.Mark
+	must := p.Must
 
 	dialTarget, shouldReroute, dialIp := c.ChooseDialTarget(outboundIndex, dst, domain)
 	if shouldReroute {
@@ -126,7 +131,13 @@ func (c *ControlPlane) chooseProxyDialer(ctx context.Context, p *proxyDialParam)
 		if p.Network == "udp" {
 			proto = consts.L4ProtoType_UDP
 		}
-		if outboundIndex, newMark, _, err = c.Route(src, dst, domain, proto, routingResult); err != nil {
+		if outboundIndex, newMark, must, err = c.Route(
+			src,
+			dst,
+			domain,
+			proto,
+			routingResult,
+		); err != nil {
 			return nil, err
 		}
 		mark = newMark
@@ -173,7 +184,7 @@ func (c *ControlPlane) chooseProxyDialer(ctx context.Context, p *proxyDialParam)
 
 	strictIpVersion := dialIp
 	d, _, admissionNetworkType, err := outbound.SelectWithExclusionResult(selectionNetworkType, strictIpVersion, p.Excluded)
-	if err != nil && err == ob.ErrNoAliveDialer {
+	if stderrors.Is(err, ob.ErrNoAliveDialer) {
 		// Fallback for UDP/TCP: if selection failed (probably due to health check fail),
 		// try the other IP version if strictIpVersion is not absolutely required by domain routing.
 		altType := alternateNetworkType(selectionNetworkType)
@@ -185,28 +196,31 @@ func (c *ControlPlane) chooseProxyDialer(ctx context.Context, p *proxyDialParam)
 
 	if err != nil {
 		return &proxyDialResult{
-				Outbound:                outbound,
-				IsDialIp:                strictIpVersion,
-				OrigNetworkType:         networkType.StringWithoutDns(),
-				SelectionNetworkType:    selectionNetworkType.StringWithoutDns(),
-				OrigNetworkTypeObj:      networkType,
-				SelectionNetworkTypeObj: selectionNetworkType,
-				AdmissionNetworkTypeObj: admissionNetworkType,
-			}, fmt.Errorf("select dialer from group %v (orig:%v sel:%v src:%v): %w",
-				outbound.Name,
-				networkType.StringWithoutDns(),
-				selectionNetworkType.StringWithoutDns(),
-				p.Src.String(),
-				err,
-			)
+			OutboundIndex:           outboundIndex,
+			Outbound:                outbound,
+			Must:                    must,
+			IsDialIp:                strictIpVersion,
+			OrigNetworkType:         networkType.StringWithoutDns(),
+			SelectionNetworkType:    selectionNetworkType.StringWithoutDns(),
+			OrigNetworkTypeObj:      networkType,
+			SelectionNetworkTypeObj: selectionNetworkType,
+			AdmissionNetworkTypeObj: admissionNetworkType,
+		}, fmt.Errorf("select dialer from group %v (orig:%v sel:%v src:%v): %w",
+			outbound.Name,
+			networkType.StringWithoutDns(),
+			selectionNetworkType.StringWithoutDns(),
+			p.Src.String(),
+			err,
+		)
 	}
 
 	selectionNetworkType = endpointNetworkTypeForSelection(selectionNetworkType, admissionNetworkType)
 
 	return &proxyDialResult{
-		Outbound:   outbound,
-		Dialer:     d,
-		DialTarget: dialTarget,
+		OutboundIndex: outboundIndex,
+		Outbound:      outbound,
+		Dialer:        d,
+		DialTarget:    dialTarget,
 		Network: func() string {
 			if p.Network == "udp" {
 				return common.MagicNetworkWithIPVersion(p.Network, mark, c.mptcp, string(selectionNetworkType.IpVersion))
@@ -215,6 +229,7 @@ func (c *ControlPlane) chooseProxyDialer(ctx context.Context, p *proxyDialParam)
 		}(),
 		SniffedDomain:           domain,
 		Mark:                    mark,
+		Must:                    must,
 		IsDialIp:                strictIpVersion,
 		OrigNetworkType:         networkType.StringWithoutDns(),
 		SelectionNetworkType:    selectionNetworkType.StringWithoutDns(),
@@ -231,8 +246,13 @@ func (c *ControlPlane) routeDial(ctx context.Context, p *proxyDialParam) (netpro
 	var lastRes *proxyDialResult
 	var lastErr error
 	for attempt := range 2 {
-		res, err := c.chooseProxyDialer(ctx, p)
+		res, err := c.chooseProxyDialer(p)
 		if err != nil {
+			if res != nil {
+				c.noteOutboundDialError(res)
+			} else if p.Outbound != consts.OutboundBlock {
+				c.outboundCountersForIndex(p.Outbound).AddError()
+			}
 			return nil, res, err
 		}
 		lastRes = res
@@ -250,6 +270,7 @@ func (c *ControlPlane) routeDial(ctx context.Context, p *proxyDialParam) (netpro
 				l4proto = res.SelectionNetworkTypeObj.L4Proto
 			}
 			notifyProxyDialerHealthCheck(res.Dialer, l4proto, err)
+			c.noteOutboundDialError(res)
 			return nil, res, err
 		}
 		if res.SelectionNetworkTypeObj != nil {
@@ -259,5 +280,17 @@ func (c *ControlPlane) routeDial(ctx context.Context, p *proxyDialParam) (netpro
 			)
 		}
 	}
+	if lastRes != nil {
+		c.noteOutboundDialError(lastRes)
+	}
 	return nil, lastRes, lastErr
+}
+
+// noteOutboundDialError counts a failed dial against the selected outbound.
+// A block outbound is policy, not failure, so it is excluded.
+func (c *ControlPlane) noteOutboundDialError(res *proxyDialResult) {
+	if c == nil || res == nil || res.OutboundIndex == consts.OutboundBlock {
+		return
+	}
+	c.outboundCountersForIndex(res.OutboundIndex).AddError()
 }

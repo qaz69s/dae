@@ -13,27 +13,31 @@ import (
 	"strings"
 
 	"github.com/daeuniverse/dae/component/daedns"
+	obcommon "github.com/daeuniverse/outbound/common"
 	D "github.com/daeuniverse/outbound/dialer"
 	"github.com/daeuniverse/outbound/dialer/stickyip"
 	"github.com/daeuniverse/outbound/protocol/direct"
 	"github.com/sirupsen/logrus"
 )
 
-func NewFromLink(gOption *GlobalOption, iOption InstanceOption, link string, subscriptionTag string) (*Dialer, error) {
-	return NewFromLinkContext(context.Background(), gOption, iOption, link, subscriptionTag)
-}
-
 func NewFromLinkContext(ctx context.Context, gOption *GlobalOption, iOption InstanceOption, link string, subscriptionTag string) (*Dialer, error) {
-	return NewFromLinkWithProxyCacheContext(ctx, gOption, iOption, link, subscriptionTag, globalProxyIpCache)
+	// Each dialer owns an independent sticky-IP cache. A shared cache keyed by
+	// proxy address would be thrashed by per-dialer health-check cycles when
+	// the same server appears under two nodes (see sticky_cache.go).
+	return NewFromLinkWithProxyCacheContext(ctx, gOption, iOption, link, subscriptionTag, NewProxyIpCache())
 }
 
 func NewFromLinkWithProxyCacheContext(ctx context.Context, gOption *GlobalOption, iOption InstanceOption, link string, subscriptionTag string, proxyCache *ProxyIpCache) (*Dialer, error) {
 	if proxyCache == nil {
-		proxyCache = globalProxyIpCache
+		proxyCache = NewProxyIpCache()
 	}
 
 	normalizedLink := normalizeShadowTLSPluginOptions(link)
-	baseDialer := newDefaultNetworkDialer(direct.SymmetricDirect, gOption.SoMarkFromDae, gOption.Mptcp)
+	baseDirectDialer := gOption.DirectDialer
+	if baseDirectDialer == nil {
+		baseDirectDialer = direct.SymmetricDirect
+	}
+	baseDialer := newDefaultNetworkDialer(baseDirectDialer, gOption.SoMarkFromDae, gOption.Mptcp)
 	scopedBaseDialer := scopeTransportCacheDialer(baseDialer, gOption.TransportCacheNamespace)
 
 	// First, create the protocol dialer with direct dialer to get the property
@@ -41,11 +45,21 @@ func NewFromLinkWithProxyCacheContext(ctx context.Context, gOption *GlobalOption
 	if err != nil {
 		return nil, err
 	}
+	// Temporary protocol dialers can own background workers before any dial.
+	// Keep ownership until replacement or transfer to the returned Dialer.
+	releaseDialer := func() {
+		if closer, ok := d.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
+		d = nil
+	}
+	defer releaseDialer()
 	p := Property{
 		Property:        *_p,
 		SubscriptionTag: subscriptionTag,
 	}
 	proxyHost := controlPlaneAddressHost(p.Address)
+	var metadataRetirer establishedFlowMetadataRetirer
 
 	if gOption.DaeDNS != nil {
 		baseDialer, err = gOption.DaeDNS.WrapNodeDialer(baseDialer, daedns.NodeMeta{
@@ -57,7 +71,9 @@ func NewFromLinkWithProxyCacheContext(ctx context.Context, gOption *GlobalOption
 		if err != nil {
 			return nil, err
 		}
+		metadataRetirer, _ = baseDialer.(establishedFlowMetadataRetirer)
 		scopedBaseDialer = scopeTransportCacheDialer(baseDialer, gOption.TransportCacheNamespace)
+		releaseDialer()
 		d, _p, err = D.NewNetproxyDialerFromLink(scopedBaseDialer, &gOption.ExtraOption, normalizedLink)
 		if err != nil {
 			return nil, err
@@ -89,7 +105,8 @@ func NewFromLinkWithProxyCacheContext(ctx context.Context, gOption *GlobalOption
 		stickyWrapper = stickyip.NewStickyIpDialer(baseDialer, p.Address, proxyCache)
 		scopedStickyWrapper := scopeTransportCacheDialer(stickyWrapper, gOption.TransportCacheNamespace)
 
-		// Re-create the protocol dialer with sticky wrapper as base
+		// Re-create the protocol dialer with sticky wrapper as base.
+		releaseDialer()
 		d, _p, err = D.NewNetproxyDialerFromLink(scopedStickyWrapper, &gOption.ExtraOption, normalizedLink)
 		if err != nil {
 			return nil, err
@@ -106,6 +123,8 @@ func NewFromLinkWithProxyCacheContext(ctx context.Context, gOption *GlobalOption
 	}
 
 	daeDialer := NewDialerContext(ctx, d, gOption, iOption, &p)
+	d = nil
+	daeDialer.metadataRetirer = metadataRetirer
 
 	// Store reference to sticky wrapper for health check cycle management
 	if stickyWrapper != nil {
@@ -152,11 +171,19 @@ func controlPlaneAddressHost(addr string) string {
 // This keeps dae compatible with subscription links that use option names/forms
 // not recognized by outbound's current ParseSip003Opts implementation.
 func normalizeShadowTLSPluginOptions(link string) string {
-	normalized, ok := normalizeShadowTLSPluginOptionsInURL(link)
-	if ok {
-		return normalized
+	// A configured node is "name:link"; the tag belongs to the config layer,
+	// not to the URI. Normalizing the whole string made url.Parse treat "name"
+	// as the scheme, so the same node received a different normalized link
+	// than the API's bare-link validation and its node id changed after reload.
+	tag, linkPart := obcommon.GetTagFromLinkLikePlaintext(link)
+	normalized, ok := normalizeShadowTLSPluginOptionsInURL(linkPart)
+	if !ok {
+		normalized = normalizeShadowTLSPluginOptionsInBase64Link(linkPart)
 	}
-	return normalizeShadowTLSPluginOptionsInBase64Link(link)
+	if tag != "" {
+		return tag + ":" + normalized
+	}
+	return normalized
 }
 
 func normalizeShadowTLSPluginOptionsInURL(link string) (string, bool) {

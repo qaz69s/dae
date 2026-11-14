@@ -10,22 +10,19 @@ import (
 
 	"github.com/daeuniverse/dae/common/consts"
 	"github.com/daeuniverse/dae/component/outbound"
+	"github.com/daeuniverse/dae/component/routing"
 )
 
 type controlPlaneGenerationState struct {
 	outbounds           []*outbound.DialerGroup
+	routingRules        []RoutingRuleSnapshot
+	routingFallback     string
+	routingGeneration   string
+	dnsRules            DnsRulesSnapshot
 	referencedOutbounds map[string]struct{}
 	dialMode            consts.DialMode
+	policyIdentity      routing.PolicyIdentity
 	routingMatcher      *RoutingMatcher
+	routingTraceMatcher *RoutingMatcher
 	bootstrapResolvers  []netip.AddrPort
-}
-
-func (s *controlPlaneGenerationState) releaseRetainedState() {
-	if s == nil {
-		return
-	}
-	s.outbounds = nil
-	s.referencedOutbounds = nil
-	s.routingMatcher = nil
-	s.bootstrapResolvers = nil
 }
