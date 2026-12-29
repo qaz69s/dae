@@ -31,9 +31,41 @@ import (
 // capturing it again.
 var socketMark atomic.Uint32
 
-// SetSocketMark sets the mark put on the sockets of sessions started from now
-// on. dae calls it with its effective so_mark_from_dae.
-func SetSocketMark(mark uint32) { socketMark.Store(mark) }
+// SetSocketMark sets the mark put on the sockets the tsubasa clients open.
+// dae calls it with its effective so_mark_from_dae, on every (re)load. When
+// the mark changes, sessions whose sockets carry the old one are ended: a
+// dae reloaded with another so_mark_from_dae no longer recognises those as its
+// own, captures their wire again and sends it through the node itself (a
+// loop). Such a session starts again, with the new mark, on its next dial.
+func SetSocketMark(mark uint32) {
+	if socketMark.Swap(mark) == mark {
+		return
+	}
+	clientsMu.Lock()
+	all := make([]*sharedClient, 0, len(clients))
+	for _, c := range clients {
+		all = append(all, c)
+	}
+	clientsMu.Unlock()
+	for _, c := range all {
+		c.mu.Lock()
+		if c.cur != nil && c.cur.mark != mark {
+			c.cur.stop()
+			c.cur = nil
+		}
+		c.mu.Unlock()
+	}
+}
+
+// currentMarkControl marks a socket with the mark in effect when the socket is
+// opened, so that a session reconnecting on its own (new paths, a failover)
+// never opens one with a mark dae has since stopped using.
+func currentMarkControl(network, address string, rc syscall.RawConn) error {
+	if mark := socketMark.Load(); mark != 0 {
+		return netproxy.SoMarkControl(rc, int(mark))
+	}
+	return nil
+}
 
 // errNoStreams is a session up with a server that takes no streams.
 var errNoStreams = errors.New("tsubasa: the server takes no streams: run it as tsubasa-tun -mode server -streams")
@@ -98,6 +130,7 @@ type session struct {
 	cancel context.CancelFunc
 	ready  chan struct{} // closed once Start has returned
 	err    error         // Start's, valid once ready is closed
+	mark   uint32        // the socket mark in effect when it started
 }
 
 func (s *session) stop() {
@@ -216,15 +249,6 @@ func (c *sharedClient) resolve(ctx context.Context) ([]*net.UDPAddr, error) {
 	return out, nil
 }
 
-func markControl(mark uint32) func(network, address string, rc syscall.RawConn) error {
-	if mark == 0 {
-		return nil
-	}
-	return func(_, _ string, rc syscall.RawConn) error {
-		return netproxy.SoMarkControl(rc, int(mark))
-	}
-}
-
 // start begins a session in the background (c.mu held).
 func (c *sharedClient) start(ctx context.Context) (*session, error) {
 	servers, err := c.resolve(ctx)
@@ -235,7 +259,7 @@ func (c *sharedClient) start(ctx context.Context) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.Control = markControl(socketMark.Load())
+	cfg.Control = currentMarkControl
 	if c.link.Verbose {
 		cfg.Logger = log.New(os.Stderr, "tsubasa["+c.link.Name+"] ", log.LstdFlags|log.Lmsgprefix)
 		cfg.Calib.Logger = cfg.Logger
@@ -250,6 +274,7 @@ func (c *sharedClient) start(ctx context.Context) (*session, error) {
 		app:    app,
 		cancel: cancel,
 		ready:  make(chan struct{}),
+		mark:   socketMark.Load(),
 	}
 	go func() {
 		// Start returns once the session is up, retrying the handshake until

@@ -332,22 +332,113 @@ func TestExternalServer(t *testing.T) {
 }
 
 func TestMarkControl(t *testing.T) {
-	if markControl(0) != nil {
-		t.Fatal("a control for no mark")
+	defer SetSocketMark(0)
+	SetSocketMark(0)
+	if currentMarkControl("udp", "", nil) != nil {
+		t.Fatal("no mark, and the control did something")
 	}
 	if os.Geteuid() != 0 {
 		t.Skip("setting SO_MARK needs CAP_NET_ADMIN")
 	}
-	lc := net.ListenConfig{Control: markControl(0x100)}
-	pc, err := lc.ListenPacket(context.Background(), "udp", "127.0.0.1:0")
+	for _, want := range []int{0x100, 0x2b} {
+		SetSocketMark(uint32(want)) // what a socket opened after a reload carries
+		lc := net.ListenConfig{Control: currentMarkControl}
+		pc, err := lc.ListenPacket(context.Background(), "udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc, _ := pc.(*net.UDPConn).SyscallConn()
+		var mark int
+		_ = rc.Control(func(fd uintptr) { mark, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, 36 /* SO_MARK */) })
+		pc.Close()
+		if mark != want {
+			t.Fatalf("SO_MARK %#x, want %#x", mark, want)
+		}
+	}
+}
+
+// TestMarkChangeEndsSession: a dae reload that changes so_mark_from_dae ends
+// the sessions whose sockets carry the old mark (the new dae would capture
+// their wire again and loop it through the node); the next dial starts one
+// again. Found in an end-to-end run of dae on a real kernel.
+func TestMarkChangeEndsSession(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs a server and derives a key with Argon2id")
+	}
+	defer SetSocketMark(0)
+	SetSocketMark(0)
+	server := startServer(t, "mark-pw")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pc.Close()
-	rc, _ := pc.(*net.UDPConn).SyscallConn()
-	var mark int
-	_ = rc.Control(func(fd uintptr) { mark, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, 36 /* SO_MARK */) })
-	if mark != 0x100 {
-		t.Fatalf("SO_MARK %#x", mark)
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+		}
+	}()
+	d := newTestDialer(t, fmt.Sprintf("%s://mark-pw@%s?calibrate=0#m", Scheme, server))
+	dial := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c, err := d.DialContext(ctx, "tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if _, err := c.Write([]byte("hi")); err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 2)
+		if _, err := io.ReadFull(c.(net.Conn), buf); err != nil || string(buf) != "hi" {
+			t.Fatalf("echo %q %v", buf, err)
+		}
+	}
+	dial()
+	sc := d.(*Dialer).client
+	sc.mu.Lock()
+	first := sc.cur
+	sc.mu.Unlock()
+	if first == nil {
+		t.Fatal("no session after a dial")
+	}
+	SetSocketMark(0) // the same mark again (a reload that keeps it): kept
+	sc.mu.Lock()
+	kept := sc.cur == first
+	sc.mu.Unlock()
+	if !kept {
+		t.Fatal("a reload with the same mark ended the session")
+	}
+	mark := uint32(0)
+	if os.Geteuid() == 0 {
+		mark = 0x2b
+	}
+	SetSocketMark(mark + 1) // another mark: the session goes
+	sc.mu.Lock()
+	gone := sc.cur == nil
+	sc.mu.Unlock()
+	if !gone {
+		t.Fatal("the session with the old mark is still the link's")
+	}
+	select {
+	case <-first.app.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the old session was not stopped")
+	}
+	if mark == 0 {
+		SetSocketMark(0) // unprivileged: back to no mark, to dial again
+	}
+	dial()
+	sc.mu.Lock()
+	second := sc.cur
+	sc.mu.Unlock()
+	if second == nil || second == first || second.mark != socketMark.Load() {
+		t.Fatalf("no new session with the mark in effect: %+v", second)
 	}
 }
