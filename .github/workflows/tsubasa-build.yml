@@ -1,0 +1,57 @@
+name: Build (tsubasa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - tsubasa
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    runs-on: ubuntu-26.04
+    env:
+      GOOS: linux
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install clang
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang-22 llvm-22
+
+      - name: Test the tsubasa outbound
+        if: matrix.goarch == 'amd64'
+        run: GOARCH=amd64 go test -count=1 ./component/outbound/tsubasa/
+
+      - name: Build dae
+        run: |
+          mkdir -p build
+          version="tsubasa-$(git log -1 --format=%cd --date=short | tr -d -).r$(git rev-list --count HEAD).$(git rev-parse --short=7 HEAD)"
+          make CLANG=clang-22 STRIP=llvm-strip-22 VERSION="$version" OUTPUT="build/dae-linux-${GOARCH}"
+          ls -l build
+
+      - name: Smoke test
+        if: matrix.goarch == 'amd64'
+        run: ./build/dae-linux-amd64 --version
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: dae-linux-${{ matrix.goarch }}
+          path: build/dae-linux-${{ matrix.goarch }}
