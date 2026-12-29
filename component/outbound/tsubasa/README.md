@@ -34,14 +34,15 @@ Servers after the first are failover. Options (all optional):
 | `hello=browser` | the server takes a browser's hello (as `tsubasa-tun -link` prints) |
 | `obfs=1` / `obfs=tls` / `obfs=none` | PSK-keyed obfuscation (not with `look`) |
 | `paths=N` | N sockets (source ports) to the server |
-| `fec=1` | forward error correction (`fec-gen`, `fec-min`, `fec-target`, `harq=0`) |
+| `fec=0` | forward error correction is on unless `fec=0`, as yamabiko sets it up for a pasted link (`fec-gen`, `fec-min`, `fec-target`, `harq=0`) |
 | `hop=15m` | move to a fresh session after about this long (`0`: never) |
 | `keepalive=15s` | keepalive interval |
 | `also=IP[:PORT],...` | further ways to the server |
 | `cc=1`, `mtu=1452`, `window=LO-HI`, `policy=auto`, `calibrate=0`, `pmtu=0`, `reorder=0`, `rests=0` | tuning, as tsubasa-tun's flags |
 | `verbose=1` | tsubasa's own log on stderr |
 
-`ip=` is accepted and ignored (it is the tunnel address of a VPN client).
+`ip=` is accepted and ignored (it is the tunnel address of a VPN client), as is
+any other key this outbound does not know, such as `ipv6=1`.
 
 ## Not supported
 

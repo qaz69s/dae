@@ -30,7 +30,8 @@ const Scheme = "tsubasa"
 //
 // It accepts the keys of tsubasa's own share-links (subscribe.Node.URI:
 // transport, obfs, sni, look, hello, also, ip) plus client tuning keys
-// (paths, fec, hop, keepalive, ...). PASSWORD is URL-encoded.
+// (paths, fec, hop, keepalive, ...). PASSWORD is URL-encoded. Keys it does
+// not know (such as ipv6=1, which some install scripts add) are ignored.
 type Link struct {
 	Name     string
 	Password string
@@ -89,7 +90,11 @@ func ParseLink(link string) (*Link, error) {
 		PMTU:      true,
 		Reorder:   true,
 		Rests:     true,
-		FEC:       relay.FECConfig{MaxGen: 16, ResidualTarget: 0.001, HARQ: true},
+		// FEC is on unless the link says fec=0, as yamabiko sets it up for a
+		// pasted link: tsubasa's share-links carry no fec key, and each end
+		// adds repairs to what it sends by its own setting, so a server
+		// without -fec is still fine to talk to.
+		FEC: relay.FECConfig{Enabled: true, MaxGen: 16, ResidualTarget: 0.001, HARQ: true},
 	}
 	if i := strings.IndexByte(rest, '#'); i >= 0 {
 		name, err := url.PathUnescape(rest[i+1:])

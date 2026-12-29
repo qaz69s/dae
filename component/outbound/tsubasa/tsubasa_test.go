@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,6 +27,46 @@ import (
 	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/daeuniverse/outbound/protocol/direct"
 )
+
+// TestParseLinkScriptFormat: the links the qaz69s/bash tsubasa.sh install
+// script prints (obfs=tls, ipv6=1, no fec key) have FEC on, as yamabiko gives
+// a pasted link, and ipv6=1 changes nothing.
+func TestParseLinkScriptFormat(t *testing.T) {
+	l, err := ParseLink("tsubasa://p%40w%2Bx@203.0.113.7:23456?obfs=tls&ipv6=1#my%20node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !l.FEC.Enabled || !l.FEC.HARQ || l.FEC.MaxGen != 16 || l.FEC.ResidualTarget != 0.001 {
+		t.Fatalf("FEC %+v: want on by default", l.FEC)
+	}
+	if !l.Obfs || l.ObfsPrefix != "tls" || l.Password != "p@w+x" || l.Name != "my node" || l.Servers[0] != "203.0.113.7:23456" {
+		t.Fatalf("parsed %+v", l)
+	}
+	l2, err := ParseLink("tsubasa://p%40w%2Bx@203.0.113.7:23456?obfs=tls#my%20node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, err := l.config([]byte("k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, _ := l2.config([]byte("k"))
+	if !reflect.DeepEqual(c1, c2) {
+		t.Fatalf("ipv6=1 changed the config:\n%+v\n%+v", c1, c2)
+	}
+	for _, off := range []string{"fec=0", "fec=false", "fec=off"} {
+		l, err := ParseLink("tsubasa://pw@203.0.113.7:23456?" + off)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.FEC.Enabled {
+			t.Fatalf("%s: FEC still on", off)
+		}
+	}
+	if l, _ := ParseLink("tsubasa://pw@203.0.113.7:23456?fec=1"); !l.FEC.Enabled {
+		t.Fatal("fec=1: FEC off")
+	}
+}
 
 func TestParseLink(t *testing.T) {
 	l, err := ParseLink("tsubasa://p%40ss%3Aw@example.com:15300,10.0.0.2:15301?paths=2&fec=1&obfs=1&hop=15m&keepalive=20s#node%201")
