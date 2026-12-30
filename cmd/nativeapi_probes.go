@@ -367,7 +367,14 @@ func probeMembers(plane *control.ControlPlane, request nativeapi.ProbeRequest) (
 	nodeMap := make(map[string]*dialer.Dialer)
 	for _, item := range plane.EgressDialers() {
 		if property := item.Property(); property != nil {
-			nodeMap[nodeIDOf(property)] = item
+			id := nodeIDOf(property)
+			// A node chained behind a dialer_proxy group shares its node ID
+			// with the node's own direct instance. A node probe tests the
+			// node itself, so the direct instance wins when both exist.
+			if existing, ok := nodeMap[id]; ok && existing.DialerProxyGroup == "" && item.DialerProxyGroup != "" {
+				continue
+			}
+			nodeMap[id] = item
 		}
 	}
 	if request.Target.Type == "node" {
