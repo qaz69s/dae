@@ -254,8 +254,8 @@ github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH
 github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 h1:o4JXh1EVt9k/+g42oCprj/FisM4qX9L3sZB3upGN2ZU=
 github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55/go.mod h1:OmDBASR4679mdNQnz2pUhc2G8CO2JrUAVFDRBDP/hJE=
 github.com/prometheus/client_model v0.0.0-20190812154241-14fe0d1b01d4/go.mod h1:xMI15A0UPsDsEKsMN9yxemIoYk6Tm2C1GtYGdfGttqA=
-github.com/qaz69s/Tidal v0.9.1 h1:Aw3a3k3TVD+UUuRPRJSv/Mqj+pXehm8RvLwBasaxyhs=
-github.com/qaz69s/Tidal v0.9.1/go.mod h1:r4NTND0MN8MMwpaRGTxpA57IY6aStmOvaj4Qmhm/MVY=
+github.com/qaz69s/Tidal v0.9.2 h1:84cO7OeQwrhbGJpNIU5+/SI5RjPQGoIIYmpZbIV0HX4=
+github.com/qaz69s/Tidal v0.9.2/go.mod h1:r4NTND0MN8MMwpaRGTxpA57IY6aStmOvaj4Qmhm/MVY=
 github.com/refraction-networking/utls v1.8.2 h1:j4Q1gJj0xngdeH+Ox/qND11aEfhpgoEvV+S9iJ2IdQo=
 github.com/refraction-networking/utls v1.8.2/go.mod h1:jkSOEkLqn+S/jtpEHPOsVv/4V4EVnelwbMQl4vCWXAM=
 github.com/rogpeppe/go-internal v1.3.0/go.mod h1:M8bDsm7K2OlrFYOpmOWEs/qY81heoFRclV5y23lUDJ4=
