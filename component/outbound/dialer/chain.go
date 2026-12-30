@@ -19,34 +19,40 @@ import (
 // connection through an upstream dialer, so it cannot sit behind a transit.
 var ErrDialerProxyUnsupported = errors.New("node cannot be chained behind dialer_proxy")
 
-// firstHopIgnoresUpstream lists link schemes whose dialer opens its own
-// sockets instead of dialing through the dialer it is built on. Such a node
-// would silently bypass the transit, so it is refused.
-var firstHopIgnoresUpstream = map[string]string{
+// ignoresUpstream lists link schemes whose dialer opens its own sockets
+// instead of dialing through the dialer it is built on. Anywhere in a node's
+// link chain, such a hop would silently bypass the transit, so the node is
+// refused.
+var ignoresUpstream = map[string]string{
 	// tsubasa opens its session sockets itself (see
 	// component/outbound/tsubasa); its next dialer only resolves names.
 	"tsubasa": "tsubasa opens its own sockets and cannot dial through another node",
 }
 
-// FirstHopScheme returns the scheme of the hop that contacts the network for
-// a node link, i.e. the last element of a "a -> b" link chain.
-func FirstHopScheme(link string) string {
+// LinkSchemes returns the scheme of every hop of a node link, landing hop
+// first, for "a -> b" link chains as well as single links.
+func LinkSchemes(link string) []string {
 	_, linklike := obcommon.GetTagFromLinkLikePlaintext(link)
-	links := strings.Split(linklike, "->")
-	last := strings.TrimSpace(links[len(links)-1])
-	scheme, _, ok := strings.Cut(last, "://")
-	if !ok {
-		return ""
+	parts := strings.Split(linklike, "->")
+	schemes := make([]string, 0, len(parts))
+	for _, part := range parts {
+		scheme, _, ok := strings.Cut(strings.TrimSpace(part), "://")
+		if !ok {
+			schemes = append(schemes, "")
+			continue
+		}
+		schemes = append(schemes, strings.ToLower(strings.TrimSpace(scheme)))
 	}
-	return strings.ToLower(strings.TrimSpace(scheme))
+	return schemes
 }
 
 // CheckChainable reports why a node link cannot be chained behind a transit,
 // or nil when it can.
 func CheckChainable(link string) error {
-	scheme := FirstHopScheme(link)
-	if reason, ok := firstHopIgnoresUpstream[scheme]; ok {
-		return fmt.Errorf("%w: %s", ErrDialerProxyUnsupported, reason)
+	for _, scheme := range LinkSchemes(link) {
+		if reason, ok := ignoresUpstream[scheme]; ok {
+			return fmt.Errorf("%w: %s", ErrDialerProxyUnsupported, reason)
+		}
 	}
 	return nil
 }
