@@ -371,6 +371,18 @@ group {
         # Override check_tolerance in global
         #check_tolerance: 50ms
     }
+
+    # Chained proxy (dialer_proxy): every node of 'landing' dials its own server through the node that
+    # 'my_group' currently selects, so traffic goes  dae -> my_group's node -> landing's node -> target.
+    # The transit node is picked per connection by my_group's policy; when my_group switches, landing follows.
+    # Health checks of landing's nodes also go through my_group (latency = the whole chain).
+    # There is no direct fallback: if my_group has no usable node, landing's connections fail.
+    # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dialer-proxy.md
+    #landing {
+    #    filter: subtag(landing_sub)
+    #    policy: min_moving_avg
+    #    dialer_proxy: my_group
+    #}
 }
 
 # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/routing.md for full examples.
