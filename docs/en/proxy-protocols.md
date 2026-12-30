@@ -14,6 +14,7 @@ dae supports the following proxy protocols:
 | Juicity | | [Juicity](https://github.com/juicity/juicity?tab=readme-ov-file#link-format) |
 | Hysteria2 | | [Hysteria2](https://v2.hysteria.network/docs/developers/URI-Scheme) |
 | AnyTLS | | [AnyTLS](https://github.com/anytls/anytls-go/blob/main/docs/uri_scheme.md) |
+| Tidal | | [Tidal](https://github.com/qaz69s/Tidal) `tidal://PASSWORD@HOST:PORT?sni=NAME&pin=SHA256#NAME` |
 | Proxy chain (flexible protocol) | | [Proxy chain](https://github.com/daeuniverse/dae/discussions/236) |
 
 ## URI examples
