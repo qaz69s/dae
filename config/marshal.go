@@ -276,6 +276,12 @@ func (m *Marshaller) marshalParam(from reflect.Value, depth int) (err error) {
 			continue
 		}
 
+		// Optional fields added after the format settled are written only when
+		// set, so a config that does not use them marshals exactly as before.
+		if _, omit := structField.Tag.Lookup("omitempty"); omit && field.IsZero() {
+			continue
+		}
+
 		// Section(s) field.
 		if field.Kind() == reflect.Struct || (field.Kind() == reflect.Slice &&
 			field.Type().Elem().Kind() == reflect.Struct) {

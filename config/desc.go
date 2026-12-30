@@ -114,4 +114,8 @@ min_moving_avg: Select node by the moving average of latencies of checks, which 
 	"udp_check_dns":         "Override global config.",
 	"check_interval":        "Override global config.",
 	"check_tolerance":       "Override global config.",
+	"dialer_proxy": `Chain this group behind another group (the transit group). Every node of this group dials its own server through the node the transit group currently selects, chosen per connection by the transit group's policy, so a switch of the transit group is followed at once. Health checks of this group's nodes also go through the transit group, so their latency is the latency of the whole chain.
+The transit group must be another group of this config; a group cannot chain to itself, and chains must not form a cycle. dae never falls back to a direct first hop: if the transit group has no usable node, the dial fails.
+UDP through the chain needs a transit node whose protocol carries UDP (http proxies do not); otherwise the UDP dial fails.
+Nodes whose protocol opens its own sockets (tsubasa) cannot be chained behind a transit and are left out of a chained group with a warning.`,
 }
