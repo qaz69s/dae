@@ -173,7 +173,8 @@ dials with — except `random`, which re-rolls for every connection and answers
 
 `config` always carries the seven contract keys, `null` when the group sets no
 value of its own, plus `x-dae` with dae's own `check_addresses`,
-`tcp_check_http_method` and `udp_check_dns`.
+`tcp_check_http_method` and `udp_check_dns`, and `dialer_proxy` (the transit
+group) when the group is chained behind another group.
 
 `runtime.health` lists one entry per member and network key — TCP, DNS-UDP and
 data-UDP, each per IP version — with `state`, `latency_ms`, `moving_avg_ms`,

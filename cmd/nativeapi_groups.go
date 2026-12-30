@@ -287,6 +287,7 @@ func groupConfigOf(item userGroup) nativeapi.GroupConfig {
 		extension.CheckAddresses = append([]string{}, item.conf.TcpCheckUrl...)
 		extension.TCPCheckHTTPMethod = item.conf.TcpCheckHttpMethod
 		extension.UDPCheckDNS = append([]string{}, item.conf.UdpCheckDns...)
+		extension.DialerProxy = item.conf.DialerProxy
 	}
 	if extension.CheckAddresses == nil {
 		extension.CheckAddresses = []string{}

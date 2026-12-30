@@ -185,6 +185,9 @@ type GroupConfigExtension struct {
 	CheckAddresses     []string `json:"check_addresses"`
 	TCPCheckHTTPMethod string   `json:"tcp_check_http_method"`
 	UDPCheckDNS        []string `json:"udp_check_dns"`
+	// DialerProxy names the transit group this group's nodes dial through
+	// (group option dialer_proxy). Absent for groups that dial directly.
+	DialerProxy string `json:"dialer_proxy,omitempty"`
 }
 
 type GroupConfig struct {

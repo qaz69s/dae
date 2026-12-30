@@ -7,6 +7,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -133,6 +134,14 @@ func TestSelectGroupMapping(t *testing.T) {
 	require.Equal(t, []string{"https://check.example/204"}, groupConfig.XDae.CheckAddresses)
 	require.Equal(t, "HEAD", groupConfig.XDae.TCPCheckHTTPMethod)
 	require.Equal(t, []string{"dns.example"}, groupConfig.XDae.UDPCheckDNS)
+	require.Empty(t, groupConfig.XDae.DialerProxy)
+	encoded, err := json.Marshal(groupConfig.XDae)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "dialer_proxy", "a group without dialer_proxy keeps its historical shape")
+
+	item.conf.DialerProxy = "transit"
+	require.Equal(t, "transit", groupConfigOf(item).XDae.DialerProxy)
+	item.conf.DialerProxy = ""
 
 	capabilities := groupCapabilitiesOf(item, false)
 	require.True(t, capabilities.CanSelect)
