@@ -218,6 +218,17 @@ type GlobalOption struct {
 	// transports bound to the previous generation's dialer lifecycle.
 	TransportCacheNamespace string
 
+	// UpstreamDialer, when set, replaces the direct first hop of every node
+	// dialer built with this option: the node's protocol dialer opens its
+	// connection to its own server through UpstreamDialer. It is set only for
+	// groups with dialer_proxy, where it selects the transit group's current
+	// node per dial. It is never a direct dialer and must not fall back to one.
+	UpstreamDialer netproxy.Dialer
+	// DialerProxyGroup names the transit group UpstreamDialer dials through.
+	// It is empty for ordinary groups and identifies the chain for reload
+	// health inheritance and the API.
+	DialerProxyGroup string
+
 	metadataMu sync.Mutex
 }
 
@@ -369,6 +380,16 @@ func (d *Dialer) CloneWithGlobalOptionContext(ctx context.Context, option *Globa
 			option.Log.WithError(err).
 				WithField("dialer", d.Property().Name).
 				Warnln("Failed to reconstruct dialer clone from link; falling back to shared dialer instance")
+		}
+	}
+	if option != nil && option.UpstreamDialer != nil {
+		// A shared instance would keep the source's first hop (normally a
+		// direct one) and silently bypass the transit. Use NewChainedDialer,
+		// which reports the failure instead; this path only keeps the
+		// historical contract of never returning nil.
+		if option.Log != nil {
+			option.Log.WithField("dialer", d.Property().Name).
+				Errorln("dialer_proxy: chained clone could not be built; the shared instance does not dial through the transit group")
 		}
 	}
 

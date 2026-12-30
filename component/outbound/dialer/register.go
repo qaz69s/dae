@@ -33,6 +33,9 @@ func NewFromLinkWithProxyCacheContext(ctx context.Context, gOption *GlobalOption
 	}
 
 	normalizedLink := normalizeShadowTLSPluginOptions(link)
+	if gOption.UpstreamDialer != nil {
+		return newChainedFromLinkContext(ctx, gOption, iOption, normalizedLink, subscriptionTag)
+	}
 	baseDirectDialer := gOption.DirectDialer
 	if baseDirectDialer == nil {
 		baseDirectDialer = direct.SymmetricDirect

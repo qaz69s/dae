@@ -680,7 +680,17 @@ func NewControlPlaneWithContextOptions(
 		dialer.CleanupTransportCacheNamespace(option.TransportCacheNamespace)
 		return nil
 	})
-	for _, group := range groups {
+	// dialer_proxy chains a group behind another one, so a transit group has
+	// to exist before the groups dialing through it are built. Groups are
+	// built in that order but keep their config order (and so their outbound
+	// ids) in outbounds. Without dialer_proxy the order is the config order.
+	if err := config.ValidateGroupDialerProxy(groups); err != nil {
+		return nil, err
+	}
+	builtGroups := make([]*outbound.DialerGroup, len(groups))
+	builtGroupByName := make(map[string]*outbound.DialerGroup, len(groups))
+	for _, groupIndex := range config.GroupDialerProxyOrder(groups) {
+		group := groups[groupIndex]
 		// Parse policy.
 		policy, err := outbound.NewDialerSelectionPolicyFromGroupParam(&group)
 		if err != nil {
@@ -703,7 +713,40 @@ func NewControlPlaneWithContextOptions(
 		}
 		groupOption, err := parseGroupOverrideOptionWithRuntime(group, *global, log, option)
 		finalOption := option
-		if err == nil && groupOption != nil {
+		if group.DialerProxy != "" {
+			transit := builtGroupByName[group.DialerProxy]
+			if transit == nil {
+				return nil, fmt.Errorf(`group "%v": dialer_proxy group "%v" was not built`, group.Name, group.DialerProxy)
+			}
+			chainOption := groupOption
+			if err != nil || chainOption == nil {
+				chainOption = dialer.NewGlobalOption(global, log)
+				inheritGroupOptionRuntime(chainOption, option)
+			}
+			chainOption.UpstreamDialer = outbound.NewTransitDialer(transit)
+			chainOption.DialerProxyGroup = transit.Name
+			// Every member gets its own chained instance, even when the same
+			// node also sits in an ordinary group: health and stats of the
+			// chain must not mix with the node's direct ones.
+			chainedDialers := make([]*dialer.Dialer, 0, len(dialers))
+			chainedAnnos := make([]*dialer.Annotation, 0, len(annos))
+			for i, d := range dialers {
+				chained, err := dialer.NewChainedDialer(context.Background(), chainOption, d)
+				if err != nil {
+					if stderrors.Is(err, dialer.ErrDialerProxyUnsupported) {
+						log.Warnf(`Group "%v": node "%v" is left out: %v`, group.Name, d.Property().Name, err)
+						continue
+					}
+					return nil, fmt.Errorf(`group "%v": chain node "%v" behind group "%v": %w`, group.Name, d.Property().Name, transit.Name, err)
+				}
+				deferFuncs = append(deferFuncs, chained.Close)
+				chainedDialers = append(chainedDialers, chained)
+				chainedAnnos = append(chainedAnnos, annos[i])
+			}
+			log.Infof(`Group "%v" dials its %d node(s) through group "%v" (dialer_proxy).`, group.Name, len(chainedDialers), transit.Name)
+			dialers, annos = chainedDialers, chainedAnnos
+			finalOption = chainOption
+		} else if err == nil && groupOption != nil {
 			newDialers := make([]*dialer.Dialer, 0)
 			for _, d := range dialers {
 				newDialer := d.CloneWithGlobalOptionContext(context.Background(), groupOption)
@@ -725,9 +768,11 @@ func NewControlPlaneWithContextOptions(
 		}
 		// Create dialer group and append it to outbounds.
 		dialerGroup := outbound.NewDialerGroup(finalOption, group.Name, dialers, annos, *policy,
-			core.outboundAliveChangeCallback(uint8(len(outbounds)), disableKernelAliveCallback))
-		outbounds = append(outbounds, dialerGroup)
+			core.outboundAliveChangeCallback(uint8(len(outbounds)+groupIndex), disableKernelAliveCallback))
+		builtGroups[groupIndex] = dialerGroup
+		builtGroupByName[group.Name] = dialerGroup
 	}
+	outbounds = append(outbounds, builtGroups...)
 
 	registeredDialerCallbacks := make(map[*dialer.Dialer]struct{})
 	for _, group := range outbounds {
@@ -1223,7 +1268,11 @@ func dialerHealthCheckConfigEqual(current, previous *dialer.Dialer) bool {
 	if current == nil || previous == nil || current.GlobalOption == nil || previous.GlobalOption == nil {
 		return false
 	}
-	return slices.Equal(current.TcpCheckOptionRaw.Raw, previous.TcpCheckOptionRaw.Raw) &&
+	// A node chained behind a transit group (dialer_proxy) measures the whole
+	// chain, so its health is not the same node's direct health, nor the
+	// health of a chain through another group.
+	return current.DialerProxyGroup == previous.DialerProxyGroup &&
+		slices.Equal(current.TcpCheckOptionRaw.Raw, previous.TcpCheckOptionRaw.Raw) &&
 		current.TcpCheckOptionRaw.Method == previous.TcpCheckOptionRaw.Method &&
 		current.TcpCheckOptionRaw.ResolverNetwork == previous.TcpCheckOptionRaw.ResolverNetwork &&
 		slices.Equal(current.CheckDnsOptionRaw.Raw, previous.CheckDnsOptionRaw.Raw) &&
