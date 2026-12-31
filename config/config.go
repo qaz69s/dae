@@ -117,6 +117,12 @@ type Group struct {
 	UdpCheckDns        []string      `mapstructure:"udp_check_dns"`
 	CheckInterval      time.Duration `mapstructure:"check_interval"`
 	CheckTolerance     time.Duration `mapstructure:"check_tolerance"`
+
+	// DialerProxy names another group (the transit group). Every node of this
+	// group (the landing group) dials its own server through the node the
+	// transit group currently selects, chosen per dial by the transit group's
+	// policy. Empty keeps the historical direct first hop.
+	DialerProxy string `mapstructure:"dialer_proxy" omitempty:""`
 }
 
 type DnsRequestRouting struct {

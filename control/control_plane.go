@@ -680,21 +680,37 @@ func NewControlPlaneWithContextOptions(
 		dialer.CleanupTransportCacheNamespace(option.TransportCacheNamespace)
 		return nil
 	})
-	for _, group := range groups {
+	// dialer_proxy chains a group behind another one, so a transit group has
+	// to exist before the groups dialing through it are built. Groups are
+	// built in that order but keep their config order (and so their outbound
+	// ids) in outbounds. Without dialer_proxy the order is the config order.
+	if err := config.ValidateGroupDialerProxy(groups); err != nil {
+		return nil, err
+	}
+	builtGroups := make([]*outbound.DialerGroup, len(groups))
+	builtGroupByName := make(map[string]*outbound.DialerGroup, len(groups))
+	for _, groupIndex := range config.GroupDialerProxyOrder(groups) {
+		group := groups[groupIndex]
 		// Parse policy.
 		policy, err := outbound.NewDialerSelectionPolicyFromGroupParam(&group)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create group %v: %w", group.Name, err)
 		}
-		// Filter nodes with user given filters.
-		dialers, annos, err := dialerSet.FilterAndAnnotate(group.Filter, group.FilterAnnotation)
+		// Filter nodes with user given filters. Each annotation carries the
+		// node's effective transit: its line's [dialer_proxy: ...] annotation,
+		// else the group-level dialer_proxy, else none.
+		dialers, annos, err := dialerSet.FilterAndAnnotateWithDialerProxy(group.Filter, group.FilterAnnotation, group.DialerProxy)
 		if err != nil {
 			return nil, fmt.Errorf(`failed to create group "%v": %w`, group.Name, err)
 		}
 		// Convert node links to dialers.
 		if log.IsLevelEnabled(logrus.DebugLevel) {
 			log.Debugf(`Group "%v" node list:`, group.Name)
-			for _, d := range dialers {
+			for i, d := range dialers {
+				if via := annos[i].DialerProxy; via != "" {
+					log.Debugf("\t%v (dialer_proxy: %v)", d.Property().Name, via)
+					continue
+				}
 				log.Debugln("\t" + d.Property().Name)
 			}
 			if len(dialers) == 0 {
@@ -702,18 +718,62 @@ func NewControlPlaneWithContextOptions(
 			}
 		}
 		groupOption, err := parseGroupOverrideOptionWithRuntime(group, *global, log, option)
+		if err != nil || groupOption == nil {
+			groupOption = nil
+		}
 		finalOption := option
-		if err == nil && groupOption != nil {
-			newDialers := make([]*dialer.Dialer, 0)
-			for _, d := range dialers {
-				newDialer := d.CloneWithGlobalOptionContext(context.Background(), groupOption)
-				deferFuncs = append(deferFuncs, newDialer.Close)
-				newDialers = append(newDialers, newDialer)
-			}
-			log.Infof(`Group "%v"'s check option has been override.`, group.Name)
-			dialers = newDialers
+		if groupOption != nil {
 			finalOption = groupOption
 		}
+		// chainOptions holds one option per transit group used by this group,
+		// each a fresh copy of the group's own check options, so the chained
+		// members of different transits (and the direct members) never share
+		// an option.
+		chainOptions := make(map[string]*dialer.GlobalOption)
+		chainOptionFor := func(via string) (*dialer.GlobalOption, error) {
+			if o, ok := chainOptions[via]; ok {
+				return o, nil
+			}
+			transit := builtGroupByName[via]
+			if transit == nil {
+				return nil, fmt.Errorf(`group "%v": dialer_proxy group "%v" was not built`, group.Name, via)
+			}
+			o, err := parseGroupOverrideOptionWithRuntime(group, *global, log, option)
+			if err != nil || o == nil {
+				o = dialer.NewGlobalOption(global, log)
+				inheritGroupOptionRuntime(o, option)
+			}
+			o.UpstreamDialer = outbound.NewTransitDialer(transit)
+			o.DialerProxyGroup = transit.Name
+			chainOptions[via] = o
+			return o, nil
+		}
+		members, err := outbound.BuildGroupMembers(context.Background(), group.Name, dialers, annos, groupOption, chainOptionFor, log)
+		if err != nil {
+			return nil, err
+		}
+		for _, owned := range members.Owned {
+			deferFuncs = append(deferFuncs, owned.Close)
+		}
+		chainedCount, directCount := members.Chained, members.Direct
+		newDialers, newAnnos := members.Dialers, members.Annotations
+		if groupOption != nil {
+			log.Infof(`Group "%v"'s check option has been override.`, group.Name)
+		}
+		if len(chainedCount) > 0 {
+			vias := make([]string, 0, len(chainedCount))
+			for via := range chainedCount {
+				vias = append(vias, via)
+			}
+			slices.Sort(vias)
+			for _, via := range vias {
+				log.Infof(`Group "%v" dials %d node(s) through group "%v" (dialer_proxy).`, group.Name, chainedCount[via], via)
+			}
+			if directCount > 0 {
+				log.Infof(`Group "%v" dials %d node(s) directly.`, group.Name, directCount)
+			}
+		}
+		dialers, annos = newDialers, newAnnos
 		// A selector's configured index is its initial member, so an explicit
 		// index outside the filtered member list can never work. Reject it here
 		// instead of failing every selection at runtime. An empty group stays
@@ -725,9 +785,11 @@ func NewControlPlaneWithContextOptions(
 		}
 		// Create dialer group and append it to outbounds.
 		dialerGroup := outbound.NewDialerGroup(finalOption, group.Name, dialers, annos, *policy,
-			core.outboundAliveChangeCallback(uint8(len(outbounds)), disableKernelAliveCallback))
-		outbounds = append(outbounds, dialerGroup)
+			core.outboundAliveChangeCallback(uint8(len(outbounds)+groupIndex), disableKernelAliveCallback))
+		builtGroups[groupIndex] = dialerGroup
+		builtGroupByName[group.Name] = dialerGroup
 	}
+	outbounds = append(outbounds, builtGroups...)
 
 	registeredDialerCallbacks := make(map[*dialer.Dialer]struct{})
 	for _, group := range outbounds {
@@ -1198,18 +1260,21 @@ func (c *ControlPlane) InheritDialerHealthFrom(previous *ControlPlane) {
 			continue
 		}
 		fallback := group.CaptureReloadSelectionFallback()
-		oldDialers := make(map[string]*dialer.Dialer, len(oldGroup.Dialers))
+		// A group may hold one node more than once, directly and behind a
+		// dialer_proxy transit (filter annotation), so an instance is keyed
+		// by its node name and its transit group.
+		oldDialers := make(map[reloadDialerKey]*dialer.Dialer, len(oldGroup.Dialers))
 		for _, d := range oldGroup.Dialers {
 			if d == nil || d.Property() == nil {
 				continue
 			}
-			oldDialers[d.Property().Name] = d
+			oldDialers[reloadDialerKeyOf(d)] = d
 		}
 		for _, d := range group.Dialers {
 			if d == nil || d.Property() == nil {
 				continue
 			}
-			if oldDialer := oldDialers[d.Property().Name]; oldDialer != nil {
+			if oldDialer := oldDialers[reloadDialerKeyOf(d)]; oldDialer != nil {
 				if dialerHealthCheckConfigEqual(d, oldDialer) {
 					d.RestoreHealthSnapshot(oldDialer.ReloadHealthSnapshot())
 				}
@@ -1219,11 +1284,28 @@ func (c *ControlPlane) InheritDialerHealthFrom(previous *ControlPlane) {
 	}
 }
 
+type reloadDialerKey struct {
+	name string
+	via  string
+}
+
+func reloadDialerKeyOf(d *dialer.Dialer) reloadDialerKey {
+	key := reloadDialerKey{name: d.Property().Name}
+	if d.GlobalOption != nil {
+		key.via = d.DialerProxyGroup
+	}
+	return key
+}
+
 func dialerHealthCheckConfigEqual(current, previous *dialer.Dialer) bool {
 	if current == nil || previous == nil || current.GlobalOption == nil || previous.GlobalOption == nil {
 		return false
 	}
-	return slices.Equal(current.TcpCheckOptionRaw.Raw, previous.TcpCheckOptionRaw.Raw) &&
+	// A node chained behind a transit group (dialer_proxy) measures the whole
+	// chain, so its health is not the same node's direct health, nor the
+	// health of a chain through another group.
+	return current.DialerProxyGroup == previous.DialerProxyGroup &&
+		slices.Equal(current.TcpCheckOptionRaw.Raw, previous.TcpCheckOptionRaw.Raw) &&
 		current.TcpCheckOptionRaw.Method == previous.TcpCheckOptionRaw.Method &&
 		current.TcpCheckOptionRaw.ResolverNetwork == previous.TcpCheckOptionRaw.ResolverNetwork &&
 		slices.Equal(current.CheckDnsOptionRaw.Raw, previous.CheckDnsOptionRaw.Raw) &&

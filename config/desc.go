@@ -99,7 +99,8 @@ var GroupDesc = Desc{
 	"filter": `Filter nodes from the global node pool defined by the "subscription" and "node" sections.
 Available functions: name, subtag. Not operator is supported.
 Available keys in name function: keyword, regex. No key indicates full match.
-Available keys in subtag function: regex. No key indicates full match.`,
+Available keys in subtag function: regex. No key indicates full match.
+Available annotations (in brackets after the filter): add_latency (a latency offset, e.g. [add_latency: -500ms]); dialer_proxy (the nodes this line selects dial through another group, e.g. [dialer_proxy: transit]; see the group option dialer_proxy).`,
 	"policy": `Dialer selection policy. For each new connection, select a node as dialer from group by this policy.
 Available values: random, fixed, select, min, min_avg10, min_moving_avg.
 random: Select randomly.
@@ -114,4 +115,9 @@ min_moving_avg: Select node by the moving average of latencies of checks, which 
 	"udp_check_dns":         "Override global config.",
 	"check_interval":        "Override global config.",
 	"check_tolerance":       "Override global config.",
+	"dialer_proxy": `Chain this group behind another group (the transit group). Every node of this group dials its own server through the node the transit group currently selects, chosen per connection by the transit group's policy, so a switch of the transit group is followed at once. Health checks of this group's nodes also go through the transit group, so their latency is the latency of the whole chain.
+The transit group must be another group of this config; a group cannot chain to itself, and chains must not form a cycle. dae never falls back to a direct first hop: if the transit group has no usable node, the dial fails.
+UDP through the chain needs a transit node whose protocol carries UDP (http proxies do not); otherwise the UDP dial fails.
+Nodes whose protocol opens its own sockets (tsubasa) cannot be chained behind a transit and are left out of a chained group with a warning.
+The filter annotation [dialer_proxy: <group>] chains only the nodes one filter line selects, so a group can mix chained and direct nodes. The group option acts as that annotation on every filter line without one; a line's own annotation wins over it. A node selected by lines with different transits (or with and without one) is a member once per transit, each a separate instance.`,
 }

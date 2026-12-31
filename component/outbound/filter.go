@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -327,33 +328,69 @@ func (s *DialerSet) filterHit(dialer *dialer.Dialer, filters []*config_parser.Fu
 }
 
 func (s *DialerSet) FilterAndAnnotate(filters [][]*config_parser.Function, annotations [][]*config_parser.Param) (dialers []*dialer.Dialer, filterAnnotations []*dialer.Annotation, err error) {
+	return s.FilterAndAnnotateWithDialerProxy(filters, annotations, "")
+}
+
+// FilterAndAnnotateWithDialerProxy selects the nodes of a group and annotates
+// each of them. groupDialerProxy is the group-level dialer_proxy; it is the
+// transit of every filter line without its own [dialer_proxy: ...] annotation,
+// and an annotation on a line overrides it for the nodes that line selects.
+// The returned annotations carry that effective transit in DialerProxy.
+//
+// A node is a member once per distinct effective transit: the first filter
+// line that selects it with a given transit decides its annotation (the
+// historical "first hit wins", now per transit). So a node selected both by a
+// direct line and by a [dialer_proxy: a] line is a member twice, once direct
+// and once through a, while a group that uses no dialer_proxy annotation keeps
+// exactly one member per node, as before.
+func (s *DialerSet) FilterAndAnnotateWithDialerProxy(filters [][]*config_parser.Function, annotations [][]*config_parser.Param, groupDialerProxy string) (dialers []*dialer.Dialer, filterAnnotations []*dialer.Annotation, err error) {
 	if len(filters) != len(annotations) {
 		return nil, nil, fmt.Errorf("[CODE BUG]: unmatched annotations length: %v filters and %v annotations", len(filters), len(annotations))
 	}
 	if len(filters) == 0 {
 		anno := make([]*dialer.Annotation, len(s.dialers))
 		for i := range anno {
-			anno[i] = &dialer.Annotation{}
+			anno[i] = &dialer.Annotation{DialerProxy: groupDialerProxy}
 		}
-		return s.dialers, anno, nil
+		return append([]*dialer.Dialer(nil), s.dialers...), anno, nil
 	}
-nextDialerLoop:
+	// Each line's annotation is parsed once, on its first hit, so a line that
+	// selects no node keeps being accepted as before.
+	lineAnnos := make([]*dialer.Annotation, len(annotations))
+	lineAnno := func(j int) (*dialer.Annotation, error) {
+		if lineAnnos[j] == nil {
+			anno, err := dialer.NewAnnotation(annotations[j])
+			if err != nil {
+				return nil, fmt.Errorf("apply filter annotation: %w", err)
+			}
+			if anno.DialerProxy == "" {
+				anno.DialerProxy = groupDialerProxy
+			}
+			lineAnnos[j] = anno
+		}
+		return lineAnnos[j], nil
+	}
 	for _, d := range s.dialers {
-		// Hit any.
+		var seenVia []string
 		for j, f := range filters {
 			hit, err := s.filterHit(d, f)
 			if err != nil {
 				return nil, nil, err
 			}
-			if hit {
-				anno, err := dialer.NewAnnotation(annotations[j])
-				if err != nil {
-					return nil, nil, fmt.Errorf("apply filter annotation: %w", err)
-				}
-				dialers = append(dialers, d)
-				filterAnnotations = append(filterAnnotations, anno)
-				continue nextDialerLoop
+			if !hit {
+				continue
 			}
+			la, err := lineAnno(j)
+			if err != nil {
+				return nil, nil, err
+			}
+			if slices.Contains(seenVia, la.DialerProxy) {
+				continue
+			}
+			seenVia = append(seenVia, la.DialerProxy)
+			anno := *la
+			dialers = append(dialers, d)
+			filterAnnotations = append(filterAnnotations, &anno)
 		}
 	}
 	return dialers, filterAnnotations, nil

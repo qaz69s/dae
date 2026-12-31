@@ -133,7 +133,11 @@ pin 在该 transport 上优先于自动策略，且与 `selector` 一样忽略�
 它每条连接都重新随机，因此为 `null`。
 
 `config` 始终返回契约要求的 7 个 key，组未设置时为 `null`；另有 `x-dae` 携带 dae 自己的
-`check_addresses`、`tcp_check_http_method`、`udp_check_dns`。
+`check_addresses`、`tcp_check_http_method`、`udp_check_dns`；组设置了链式代理时还带
+`dialer_proxy`（中转组名），filter 行有 `[dialer_proxy: ...]` 注解时还带
+`filter_dialer_proxy`（注解引用的中转组列表）。链式成员带 `x-dae: {"dialer_proxy", "node_id"}`；
+同一组里同一节点出现多次（直连 + 链式，或经不同中转）时，后面的实例使用派生的成员 ID，
+`node_id` 给出它在 `/nodes` 中的节点 ID。
 
 `runtime.health` 按成员与网络 key（TCP、DNS-UDP、data-UDP，各自再分 IP 版本）列出观测，
 含 `state`、`latency_ms`、`moving_avg_ms`、`avg10_ms`、`observed_at`。`purpose`

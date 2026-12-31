@@ -241,12 +241,13 @@ func groupMemberHealth(item userGroup) []nativeapi.GroupHealthObservation {
 		return rank, ok
 	}
 
-	for _, d := range item.group.Dialers {
+	memberIDs := memberIDsOf(item.group.Dialers)
+	for i, d := range item.group.Dialers {
 		property := d.Property()
 		if property == nil {
 			continue
 		}
-		memberID := nodeIDOf(property)
+		memberID := memberIDs[i]
 		if _, seen := memberSamples[memberID]; !seen {
 			memberOrder = append(memberOrder, memberID)
 		}
