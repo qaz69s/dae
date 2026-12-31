@@ -397,10 +397,13 @@ func probeMembers(plane *control.ControlPlane, request nativeapi.ProbeRequest) (
 	if !ok {
 		return nil, fmt.Errorf("group not found")
 	}
+	targetIDs := memberIDsOf(targetDialers)
 	targetByID := make(map[string]*dialer.Dialer, len(targetDialers))
-	for _, item := range targetDialers {
+	for i, item := range targetDialers {
 		if property := item.Property(); property != nil {
-			targetByID[nodeIDOf(property)] = item
+			if _, exists := targetByID[targetIDs[i]]; !exists {
+				targetByID[targetIDs[i]] = item
+			}
 		}
 	}
 
@@ -414,12 +417,12 @@ func probeMembers(plane *control.ControlPlane, request nativeapi.ProbeRequest) (
 	seen := map[string]struct{}{}
 	members := make([]probeMember, 0, len(selected))
 	addDialers := func() {
-		for _, item := range targetDialers {
+		for i, item := range targetDialers {
 			property := item.Property()
 			if property == nil {
 				continue
 			}
-			id := nodeIDOf(property)
+			id := targetIDs[i]
 			if _, duplicate := seen[id]; duplicate {
 				continue
 			}

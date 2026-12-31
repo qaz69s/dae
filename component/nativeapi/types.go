@@ -177,6 +177,19 @@ type GroupMember struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Kind string `json:"kind"`
+	// XDae carries dae-only member details. Absent for a member that dials
+	// its server directly, so ordinary members keep their historical shape.
+	XDae *GroupMemberExtension `json:"x-dae,omitempty"`
+}
+
+// GroupMemberExtension describes a member chained behind a transit group.
+type GroupMemberExtension struct {
+	// DialerProxy names the transit group this member dials through, from the
+	// group-level dialer_proxy or its filter line's [dialer_proxy: ...].
+	DialerProxy string `json:"dialer_proxy"`
+	// NodeID is the node's ID in /nodes. It equals the member ID except when
+	// the group also holds the node directly or behind another transit.
+	NodeID string `json:"node_id"`
 }
 
 // GroupConfigExtension carries dae-only group options. The contract keeps them
@@ -188,6 +201,9 @@ type GroupConfigExtension struct {
 	// DialerProxy names the transit group this group's nodes dial through
 	// (group option dialer_proxy). Absent for groups that dial directly.
 	DialerProxy string `json:"dialer_proxy,omitempty"`
+	// FilterDialerProxy lists the transit groups named by this group's
+	// [dialer_proxy: ...] filter annotations. Absent when it has none.
+	FilterDialerProxy []string `json:"filter_dialer_proxy,omitempty"`
 }
 
 type GroupConfig struct {

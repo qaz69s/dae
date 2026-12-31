@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -153,27 +154,79 @@ func groupPolicyOf(policy outbound.DialerSelectionPolicy) nativeapi.GroupPolicy 
 	}
 }
 
-// groupMembers projects the group's dialers, keeping one member per node ID.
-// Two subscriptions can carry the same link, which is the same node: the first
-// occurrence owns the index so a member ID always names exactly one dialer.
-func groupMembers(group *outbound.DialerGroup) ([]nativeapi.GroupMember, map[string]int) {
-	members := make([]nativeapi.GroupMember, 0, len(group.Dialers))
-	indexByID := make(map[string]int, len(group.Dialers))
-	for i, d := range group.Dialers {
+// memberIDsOf returns the member ID of each of a group's dialers, by index.
+// A member ID is its node ID, except for a node the group holds more than once
+// with different transits: a node selected both by a direct filter line and by
+// a [dialer_proxy: ...] line (or by lines naming different transits) is two
+// members with separate dialer instances. The first instance keeps the node
+// ID; each later one with another transit gets an ID derived from the node ID
+// and its transit group, so every member ID names exactly one instance. Two
+// instances with the same node ID and the same transit (the same link in two
+// subscriptions) still share one ID, owned by the first.
+func memberIDsOf(dialers []*dialer.Dialer) []string {
+	ids := make([]string, len(dialers))
+	firstVia := make(map[string]string, len(dialers))
+	for i, d := range dialers {
+		if d == nil {
+			continue
+		}
 		property := d.Property()
 		if property == nil {
 			continue
 		}
 		id := nodeIDOf(property)
+		via := dialerProxyOf(d)
+		if first, seen := firstVia[id]; !seen {
+			firstVia[id] = via
+		} else if first != via {
+			id = chainedMemberIDOf(id, via)
+		}
+		ids[i] = id
+	}
+	return ids
+}
+
+// chainedMemberIDOf is the member ID of a node instance chained behind group
+// via that shares its group with another instance of the same node.
+func chainedMemberIDOf(nodeID, via string) string {
+	return nodeIDPrefix + digest(nodeID+"\x00dialer_proxy\x00"+via)[:idDigestBytes*2]
+}
+
+// dialerProxyOf names the transit group a dialer instance dials through, or
+// "" for a direct instance.
+func dialerProxyOf(d *dialer.Dialer) string {
+	if d == nil || d.GlobalOption == nil {
+		return ""
+	}
+	return d.DialerProxyGroup
+}
+
+// groupMembers projects the group's dialers, keeping one member per member ID.
+// Two subscriptions can carry the same link, which is the same node: the first
+// occurrence owns the index so a member ID always names exactly one dialer.
+func groupMembers(group *outbound.DialerGroup) ([]nativeapi.GroupMember, map[string]int) {
+	members := make([]nativeapi.GroupMember, 0, len(group.Dialers))
+	indexByID := make(map[string]int, len(group.Dialers))
+	ids := memberIDsOf(group.Dialers)
+	for i, d := range group.Dialers {
+		property := d.Property()
+		if property == nil {
+			continue
+		}
+		id := ids[i]
 		if _, exists := indexByID[id]; exists {
 			continue
 		}
 		indexByID[id] = i
-		members = append(members, nativeapi.GroupMember{
+		member := nativeapi.GroupMember{
 			ID:   id,
 			Name: property.Name,
 			Kind: "node",
-		})
+		}
+		if via := dialerProxyOf(d); via != "" {
+			member.XDae = &nativeapi.GroupMemberExtension{DialerProxy: via, NodeID: nodeIDOf(property)}
+		}
+		members = append(members, member)
 	}
 	return members, indexByID
 }
@@ -187,7 +240,7 @@ func memberIDAt(group *outbound.DialerGroup, index int) *string {
 	if index < 0 || index >= len(group.Dialers) {
 		return nil
 	}
-	id := nodeIDOf(group.Dialers[index].Property())
+	id := memberIDsOf(group.Dialers)[index]
 	return &id
 }
 
@@ -288,6 +341,7 @@ func groupConfigOf(item userGroup) nativeapi.GroupConfig {
 		extension.TCPCheckHTTPMethod = item.conf.TcpCheckHttpMethod
 		extension.UDPCheckDNS = append([]string{}, item.conf.UdpCheckDns...)
 		extension.DialerProxy = item.conf.DialerProxy
+		extension.FilterDialerProxy = filterDialerProxiesOf(item.conf)
 	}
 	if extension.CheckAddresses == nil {
 		extension.CheckAddresses = []string{}
@@ -629,4 +683,19 @@ func sampleIntervalSeconds(samples []control.RuntimeTrafficSample) float64 {
 		return control.RuntimeSampleInterval.Seconds()
 	}
 	return interval.Seconds()
+}
+
+// filterDialerProxiesOf lists, in config order and without repeats, the
+// transit groups named by a group's [dialer_proxy: ...] filter annotations.
+func filterDialerProxiesOf(group *config.Group) []string {
+	if group == nil {
+		return nil
+	}
+	var vias []string
+	for _, annotation := range group.FilterAnnotation {
+		if via, ok := config.FilterAnnotationDialerProxy(annotation); ok && via != "" && !slices.Contains(vias, via) {
+			vias = append(vias, via)
+		}
+	}
+	return vias
 }
