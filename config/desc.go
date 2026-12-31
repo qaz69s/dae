@@ -71,6 +71,7 @@ var GlobalDesc = Desc{
 	"disable_waiting_network":      "Disable waiting for network before pulling subscriptions.",
 	"disable_thp":                  "Opt the dae process out of transparent huge pages. Off by default so dae leaves kernel memory policy untouched; enable it if you observe RSS inflation from THP-backed matcher memory. It does not change system-wide THP settings.",
 	"auto_config_kernel_parameter": "Automatically configure Linux kernel parameters like ip_forward and send_redirects. Check out https://github.com/daeuniverse/dae/blob/main/docs/en/user-guide/kernel-parameters.md to see what will dae do.",
+	"store_selected":               "Remember the members chosen in a dashboard (selector choices and pins on automatic groups) across reloads and restarts, like mihomo's profile.store-selected. They are kept in selected.json beside the configuration file. Default true.",
 	"sniffing_timeout":             "Timeout to waiting for first data sending for sniffing. It is always 0 if dial_mode is ip. Default 30ms is suitable for most networks. Increase to 100-300ms for high-latency networks.",
 	"tls_implementation":           "TLS implementation. \"tls\" is to use Go's crypto/tls. \"utls\" is to use uTLS, which can imitate browser's Client Hello.",
 	"utls_imitate":                 "The Client Hello ID for uTLS to imitate. This takes effect only if tls_implementation is utls. See more: https://github.com/daeuniverse/dae/blob/331fa23c16/component/outbound/transport/tls/utls.go#L17",

@@ -44,6 +44,10 @@ type Global struct {
 	// Deprecated: not used as of https://github.com/daeuniverse/dae/pull/912.
 	EnableLocalTcpFastRedirect bool `mapstructure:"enable_local_tcp_fast_redirect" default:"false"`
 	AutoConfigKernelParameter  bool `mapstructure:"auto_config_kernel_parameter" default:"false"`
+	// StoreSelected keeps the members chosen through the API (selector choices
+	// and pins on automatic groups) across reloads and restarts, like mihomo's
+	// profile.store-selected.
+	StoreSelected bool `mapstructure:"store_selected" default:"true"`
 	// Deprecated: not used as of https://github.com/daeuniverse/dae/pull/458.
 	AutoConfigFirewallRule bool          `mapstructure:"auto_config_firewall_rule" default:"false"`
 	SniffingTimeout        time.Duration `mapstructure:"sniffing_timeout" default:"30ms"`

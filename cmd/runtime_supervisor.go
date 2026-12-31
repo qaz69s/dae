@@ -13,6 +13,7 @@ import (
 
 	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/control"
+	"github.com/sirupsen/logrus"
 )
 
 var (
@@ -53,6 +54,11 @@ func newRuntimeGeneration(controlPlane *control.ControlPlane, listener *control.
 	}
 	if conf != nil {
 		g.configRevision = conf.Revision()
+		// Every generation (start, reload, rollback) starts from the choices
+		// the user made earlier instead of the configured defaults.
+		if conf.Global.StoreSelected && controlPlane != nil {
+			applyStoredSelections(logrus.StandardLogger(), controlPlane, activeSelectionStore(logrus.StandardLogger()))
+		}
 	}
 	return g
 }

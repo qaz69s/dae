@@ -573,6 +573,18 @@ func (p *nativeAPIProvider) SetGroupSelection(ctx context.Context, groupID, memb
 			plane.RepublishOutboundConnectivity(item.group)
 		}
 	}
+	if active.conf != nil && active.conf.Global.StoreSelected {
+		memberName := ""
+		if members, _ := groupMembers(item.group); members != nil {
+			for _, m := range members {
+				if m.ID == memberID {
+					memberName = m.Name
+					break
+				}
+			}
+		}
+		activeSelectionStore(p.log).record(item.group.Name, network, memberID, memberName)
+	}
 	source := "runtime"
 	if canOverride {
 		source = "override"
@@ -641,6 +653,9 @@ func (p *nativeAPIProvider) ClearGroupSelection(ctx context.Context, groupID, ne
 	}
 	if plane, planeErr := p.activeControlPlane(); planeErr == nil {
 		plane.RepublishOutboundConnectivity(item.group)
+	}
+	if active.conf != nil && active.conf.Global.StoreSelected {
+		activeSelectionStore(p.log).forget(item.group.Name, network)
 	}
 	// Automatic policies have no stable member to report once the pin is gone,
 	// matching how runtime.selection already reports them.

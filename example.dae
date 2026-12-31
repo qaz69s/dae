@@ -66,6 +66,11 @@ global {
     # https://github.com/daeuniverse/dae/blob/main/docs/en/user-guide/kernel-parameters.md to see what will dae do.
     auto_config_kernel_parameter: true
 
+    # Remember the members picked in a dashboard (selector choices and pins on
+    # automatic groups) across reloads and restarts, like mihomo's
+    # profile.store-selected. Stored in selected.json beside this file.
+    store_selected: true
+
     ##### Node connectivity check.
     # These options, as defaults, are effective when no definition is given in the group.
 
