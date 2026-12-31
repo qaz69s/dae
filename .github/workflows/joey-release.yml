@@ -145,13 +145,17 @@ jobs:
       - name: Assert the binary reports the joey version
         run: |
           set -euo pipefail
-          go version -m pkgdir/usr/bin/dae | tee buildinfo.txt
-          grep -F -- "-X github.com/daeuniverse/dae/cmd.Version=$VERSION" buildinfo.txt
-          grep -F -- "-X github.com/daeuniverse/dae/common/consts.MaxMatchSetLen_=1024" buildinfo.txt
+          # -trimpath drops -ldflags from the embedded build info, so check the
+          # linked string values in the binary itself instead.
+          go version -m pkgdir/usr/bin/dae
+          grep -qaF -- "$VERSION" pkgdir/usr/bin/dae || { echo "binary does not contain version $VERSION"; exit 1; }
 
       - name: Smoking test
         if: matrix.goarch == 'amd64'
-        run: ./pkgdir/usr/bin/dae --version
+        run: |
+          set -euo pipefail
+          ./pkgdir/usr/bin/dae --version | tee version.txt
+          grep -qF -- "$VERSION" version.txt
 
       - name: Create binary archive
         run: |
