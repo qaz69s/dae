@@ -190,6 +190,28 @@ type tcpConn struct {
 
 func (c *tcpConn) CloseWrite() error { return c.TCPStream.CloseWrite() }
 
+// LocalAddr and RemoteAddr make tcpConn a net.Conn. Protocols chained on top
+// of a Tidal transit (dialer_proxy), such as anytls, require one.
+func (c *tcpConn) LocalAddr() net.Addr  { return &net.TCPAddr{} }
+func (c *tcpConn) RemoteAddr() net.Addr { return hostPortAddr("tcp", c.remote) }
+
+// hostPortAddr gives a net.Addr for host:port without resolving it: an IP
+// literal becomes a *net.TCPAddr / *net.UDPAddr, a domain keeps its name.
+func hostPortAddr(network, hostport string) net.Addr {
+	if ap, err := netip.ParseAddrPort(hostport); err == nil {
+		if network == "udp" {
+			return net.UDPAddrFromAddrPort(ap)
+		}
+		return net.TCPAddrFromAddrPort(ap)
+	}
+	return nameAddr{network: network, addr: hostport}
+}
+
+type nameAddr struct{ network, addr string }
+
+func (a nameAddr) Network() string { return a.network }
+func (a nameAddr) String() string  { return a.addr }
+
 type udpPacket struct {
 	b    []byte
 	from netip.AddrPort
@@ -274,6 +296,13 @@ func (u *udpConn) Close() error {
 		u.assoc.Close()
 	})
 	return nil
+}
+
+// LocalAddr and RemoteAddr make udpConn a net.Conn, which shadowsocks_2022
+// asserts on its UDP underlay when chained behind a Tidal transit.
+func (u *udpConn) LocalAddr() net.Addr { return &net.UDPAddr{} }
+func (u *udpConn) RemoteAddr() net.Addr {
+	return hostPortAddr("udp", net.JoinHostPort(u.target.Host, strconv.Itoa(int(u.target.Port))))
 }
 
 func (u *udpConn) SetDeadline(t time.Time) error { return u.SetReadDeadline(t) }
