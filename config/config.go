@@ -123,6 +123,11 @@ type Group struct {
 	// transit group currently selects, chosen per dial by the transit group's
 	// policy. Empty keeps the historical direct first hop.
 	DialerProxy string `mapstructure:"dialer_proxy" omitempty:""`
+
+	// Icon is a display-only image for dashboards: an http(s) URL or a
+	// data:image URI, as in mihomo's proxy-groups icon. dae never fetches it;
+	// the native API reports it as the group's icon.
+	Icon string `mapstructure:"icon" omitempty:""`
 }
 
 type DnsRequestRouting struct {

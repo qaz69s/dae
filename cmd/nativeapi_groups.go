@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/daeuniverse/dae/common/consts"
@@ -86,6 +87,19 @@ func (a *nativeActiveGeneration) userGroups() []userGroup {
 		groups = append(groups, item)
 	}
 	return groups
+}
+
+// groupIcon reports the group's configured display icon, or nil when the
+// group sets none (the contract's "no icon" value).
+func groupIcon(conf *config.Group) *string {
+	if conf == nil {
+		return nil
+	}
+	icon := strings.TrimSpace(conf.Icon)
+	if icon == "" {
+		return nil
+	}
+	return &icon
 }
 
 func (a *nativeActiveGeneration) findGroup(groupID string) (userGroup, bool) {
@@ -387,7 +401,7 @@ func (p *nativeAPIProvider) ListGroups(ctx context.Context) ([]nativeapi.GroupSu
 		summary := nativeapi.GroupSummary{
 			ID:             groupIDOf(item.group.Name),
 			Name:           item.group.Name,
-			Icon:           nil,
+			Icon:           groupIcon(item.conf),
 			ConfigRevision: revision,
 			Policy:         groupPolicyOf(item.policy),
 			MemberCount:    groupMemberCount(item.group),
@@ -424,7 +438,7 @@ func (p *nativeAPIProvider) GetGroup(ctx context.Context, groupID string) (*nati
 	group := &nativeapi.Group{
 		ID:             groupIDOf(item.group.Name),
 		Name:           item.group.Name,
-		Icon:           nil,
+		Icon:           groupIcon(item.conf),
 		ConfigRevision: active.configRevision(),
 		Policy:         groupPolicyOf(item.policy),
 		Members:        members,
