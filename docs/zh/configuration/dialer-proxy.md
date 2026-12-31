@@ -27,6 +27,61 @@ routing {
 }
 ```
 
+## 按 filter 行：`[dialer_proxy: <组名>]`
+
+`dialer_proxy` 也可以作为注解写在某一行 `filter` 上，只让**这一行选中的节点**走中转，同组其他行照常直连。这样就得到**混合组**：一个组里一部分成员走链式、一部分直连，由同一个策略选择。
+
+```jsonc
+subscription {
+    airport: 'https://airport.example/sub'      # 中转节点
+    sub_b:   'https://vps-b.example/sub'        # 需要中转的落地节点
+    sub_c:   'https://vps-c.example/sub'        # 直连即可的节点
+}
+
+group {
+    a {
+        filter: subtag(airport)
+        policy: min_moving_avg
+    }
+    proxy {
+        # sub_b 的节点：dae -> a 组选中的节点 -> sub_b 的节点 -> 目标
+        filter: subtag(sub_b) [dialer_proxy: a]
+        # sub_c 的节点直连
+        filter: subtag(sub_c)
+        policy: min_moving_avg
+    }
+}
+```
+
+可与 `add_latency` 写在同一个注解里：
+
+```jsonc
+        filter: subtag(sub_b) [dialer_proxy: a, add_latency: -50ms]
+```
+
+**按订阅**分别指定中转组：
+
+```jsonc
+group {
+    hk { filter: subtag(airport) && name(keyword: 'HK')  policy: min_moving_avg }
+    jp { filter: subtag(airport) && name(keyword: 'JP')  policy: min_moving_avg }
+    landing {
+        filter: subtag(home_hk) [dialer_proxy: hk]     # home_hk 经香港中转
+        filter: subtag(home_jp) [dialer_proxy: jp]     # home_jp 经日本中转
+        filter: subtag(vps_direct)                     # 直连
+        policy: min_moving_avg
+    }
+}
+```
+
+规则：
+
+- **组级与注解**：组级 `dialer_proxy: x` 等价于给该组每一行 filter 都加上 `[dialer_proxy: x]`（组没有 filter 时作用于全部节点）。某一行自己有注解时，这一行选中的节点**以注解为准**。没有「对某一行取消组级中转」的写法（`direct` 会被拒绝），需要直连的节点请放到不带 `dialer_proxy` 的组里。
+- **一个节点被多行选中**：不使用 `dialer_proxy` 时，节点只作为一个成员，由第一个选中它的行决定注解（原有行为）。使用 `dialer_proxy` 时按中转分别计算：节点对**每个不同的中转**各成为一个成员（直连也算一种）。例如 `filter: name(keyword: 'b1')` 加 `filter: subtag(sub_b) [dialer_proxy: a]`，节点 `b1` 就是两个成员，一个直连、一个经 `a`。
+- **独立实例**：上述每个成员都是独立的拨号器实例，健康检查、延迟、统计各自独立，也与其他组里、其他中转后面的同一节点互不相干；重载时按实例继承健康状态。
+- **API**：组的 `members` 中链式成员带 `x-dae: {dialer_proxy, node_id}`。同一组里同一节点出现多次时，第一个实例沿用节点 ID 作为成员 ID，后面的实例使用派生的成员 ID，保证每个成员都能被选中。`config["x-dae"].filter_dialer_proxy` 列出该组注解引用的中转组；`config["x-dae"].dialer_proxy` 仍是组级选项。
+- **校验**同样覆盖注解：注解指向不存在的组、`direct` / `block` 或所在组自身都会报错；成环检查把组级和注解的引用放在一起算，例如 `a { filter: subtag(x) [dialer_proxy: b] }` 加 `b { dialer_proxy: a }` 会报 `dialer_proxy forms a cycle: a -> b -> a`。即使组内每一行都用注解覆盖了组级选项，组级引用仍计入成环检查。
+
 ## 行为
 
 - **动态中转**：每次拨号（包括健康检查）都按中转组自己的策略、存活集合和运行时选择（包括通过 API 切换的 `select` 组）选出中转节点。中转组切换节点后，落地组从下一个连接起立即跟随。
@@ -40,11 +95,13 @@ routing {
 
 ## 校验
 
-`dialer_proxy` 必须指向同一配置中的另一个组。以下情况会在加载配置时报错：
+`dialer_proxy`（组级选项或 filter 注解）必须指向同一配置中的另一个组。以下情况会在加载配置时报错：
 
 - 指向不存在的组，或者 `direct` / `block`；
 - 指向自己；
-- 形成环，报错形如 `dialer_proxy forms a cycle: a -> b -> a`。
+- 形成环（组级与注解的引用一起计算），报错形如 `dialer_proxy forms a cycle: a -> b -> a`。
+
+注解的报错会带上所在的行，例如 `group "b": filter annotation dialer_proxy (on "filter: subtag(x)") refers to group "nope", which does not exist`。
 
 ## 限制
 

@@ -26,6 +26,61 @@ routing {
 }
 ```
 
+## Per filter line: `[dialer_proxy: <group>]`
+
+`dialer_proxy` can also be set on one `filter` line as an annotation. Only the nodes that line selects are chained; the other lines of the same group stay direct. This makes **mixed groups**: one group whose members are partly chained and partly direct, selected by one policy.
+
+```jsonc
+subscription {
+    airport: 'https://airport.example/sub'      # transit nodes
+    sub_b:   'https://vps-b.example/sub'        # landing nodes that need a transit
+    sub_c:   'https://vps-c.example/sub'        # nodes that are fine directly
+}
+
+group {
+    a {
+        filter: subtag(airport)
+        policy: min_moving_avg
+    }
+    proxy {
+        # sub_b's nodes go  dae -> a's node -> sub_b's node -> target
+        filter: subtag(sub_b) [dialer_proxy: a]
+        # sub_c's nodes dial directly
+        filter: subtag(sub_c)
+        policy: min_moving_avg
+    }
+}
+```
+
+The annotation combines with `add_latency`:
+
+```jsonc
+        filter: subtag(sub_b) [dialer_proxy: a, add_latency: -50ms]
+```
+
+Chaining **by subscription**, each subscription behind its own transit group:
+
+```jsonc
+group {
+    hk { filter: subtag(airport) && name(keyword: 'HK')  policy: min_moving_avg }
+    jp { filter: subtag(airport) && name(keyword: 'JP')  policy: min_moving_avg }
+    landing {
+        filter: subtag(home_hk) [dialer_proxy: hk]     # home_hk behind HK transit
+        filter: subtag(home_jp) [dialer_proxy: jp]     # home_jp behind JP transit
+        filter: subtag(vps_direct)                     # direct
+        policy: min_moving_avg
+    }
+}
+```
+
+Rules:
+
+- **Group option vs annotation.** A group-level `dialer_proxy: x` is the same as writing `[dialer_proxy: x]` on every filter line of the group (and applies to all nodes when the group has no filter). When a line has its own annotation, **the annotation wins** for the nodes that line selects. There is no annotation that turns the group option off for one line (`direct` is rejected); put such nodes in a group without `dialer_proxy`.
+- **A node selected by several lines.** Without `dialer_proxy`, a node is a member once and the first line that selects it decides its annotation (the historical behavior). With `dialer_proxy`, this holds per transit: a node is a member **once per distinct transit** (direct counts as one). So `filter: name(keyword: 'b1')` plus `filter: subtag(sub_b) [dialer_proxy: a]` make node `b1` two members, one direct and one through `a`.
+- **Separate instances.** Each of those members is its own dialer instance with its own health checks, latency and statistics, also separate from the same node in other groups or behind other transits, and reload inherits health per instance.
+- **API.** A chained member has `x-dae: {dialer_proxy, node_id}` in the group's `members`. When a group holds a node more than once, the first instance keeps the node ID as member ID and each later one gets a derived member ID, so every member stays selectable. `config["x-dae"].filter_dialer_proxy` lists the transit groups the group's annotations name; `config["x-dae"].dialer_proxy` is still the group option.
+- **Validation** covers annotations too: an annotation naming a missing group, `direct` / `block`, or the line's own group is rejected, and cycles are checked over group options and annotations together, e.g. `a { filter: subtag(x) [dialer_proxy: b] }` with `b { dialer_proxy: a }` is `dialer_proxy forms a cycle: a -> b -> a`. A group option counts as an edge even when every line of the group overrides it.
+
 ## Behavior
 
 - **Dynamic transit.** The transit node is chosen for each dial (traffic and health checks) by the transit group's own policy, alive set and runtime selection (`select` groups switched through the API included). When the transit group switches nodes, the landing group follows from the next connection.
@@ -39,11 +94,13 @@ routing {
 
 ## Validation
 
-`dialer_proxy` must name another group of the same config. These are rejected when the config is loaded:
+`dialer_proxy` (group option or filter annotation) must name another group of the same config. These are rejected when the config is loaded:
 
 - a group that does not exist, or `direct` / `block`;
 - the group itself;
-- a cycle, reported as `dialer_proxy forms a cycle: a -> b -> a`.
+- a cycle, reported as `dialer_proxy forms a cycle: a -> b -> a`, counting group options and filter annotations together.
+
+An annotation error names its line, e.g. `group "b": filter annotation dialer_proxy (on "filter: subtag(x)") refers to group "nope", which does not exist`.
 
 ## Limitations
 

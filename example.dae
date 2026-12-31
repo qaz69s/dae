@@ -383,6 +383,22 @@ group {
     #    policy: min_moving_avg
     #    dialer_proxy: my_group
     #}
+
+    # dialer_proxy can also annotate one filter line, so a group can mix chained and direct nodes
+    # (a node is a member once per transit; each such member is a separate instance with its own health).
+    # The annotation wins over a group-level dialer_proxy, and combines with add_latency.
+    #mixed {
+    #    filter: subtag(landing_sub) [dialer_proxy: my_group]
+    #    filter: subtag(direct_sub)
+    #    policy: min_moving_avg
+    #}
+    # Per subscription, each behind its own transit group:
+    #by_sub {
+    #    filter: subtag(home_hk) [dialer_proxy: hk_group, add_latency: -50ms]
+    #    filter: subtag(home_jp) [dialer_proxy: jp_group]
+    #    filter: subtag(vps_direct)
+    #    policy: min_moving_avg
+    #}
 }
 
 # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/routing.md for full examples.
