@@ -41,6 +41,19 @@ type Config struct {
 	MaxHeaderBytes         int
 	MaxJSONBodyBytes       int
 	UI                     string
+	// UIUpdateURL is the archive POST /api/v1/ui/upgrade installs. Empty
+	// disables online UI upgrades.
+	UIUpdateURL string
+	// CoreUpdateRepo is the GitHub owner/repo whose latest release
+	// /api/v1/core/upgrade installs. Empty disables online core upgrades.
+	CoreUpdateRepo string
+	// CoreRestart stops the process after a core upgrade so the service
+	// manager starts the new binary. Nil sends the process SIGTERM.
+	CoreRestart func()
+	// UpgradeHTTPClient returns the client UI and core upgrades download
+	// with, so the engine can dial directly with its socket mark. Nil uses
+	// net/http.
+	UpgradeHTTPClient func() *http.Client
 }
 
 type Server struct {
@@ -77,6 +90,9 @@ type Server struct {
 	allowedOrigins     map[string]struct{}
 	allowedHosts       []hostAuthority
 	uiRoot             string
+	uiUpgradeMu        sync.Mutex
+	coreUpgradeMu      sync.Mutex
+	coreTest           *coreTestHooks
 	traceRateLimiter   routingTraceRateLimiter
 
 	served    atomic.Uint64
@@ -513,6 +529,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleNodes(w, r)
 	case "/api/v1/operations/reload", "/api/v1/operations/suspend", "/api/v1/operations/resume":
 		s.handleStartOperation(w, r)
+	case "/api/v1/ui/upgrade":
+		s.handleUIUpgrade(w, r)
+	case "/api/v1/core/upgrade":
+		s.handleCoreUpgrade(w, r)
 	default:
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/api/v1/groups/"):

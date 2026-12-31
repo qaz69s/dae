@@ -434,6 +434,31 @@ cgroup 部分取决于系统。cgroup v2 只有在父级委派控制器之后
 `go build`/`go install` 时回退到模块或 VCS 版本。`build` 携带来自 Go 构建信息的
 `revision`、`target`、`built_at`，构建未提供时对应字段为 `null`。
 
+### 在线升级
+
+`POST /api/v1/ui/upgrade`（需要 token，无需 body；body 会被忽略，URL 永远不取自客户端）
+直连下载 `ui_update_url`（跟随重定向，超时 120 秒，上限 64 MiB），解压到 `ui` 旁边的临时
+目录后原子替换：当前目录改名为 `<ui>.bak`（先删除更早的备份），新目录接替原路径；替换失败
+会回滚。压缩包可以把 `index.html` 放在根目录，或放在唯一的顶层目录（如 `dist/`）下。越界
+路径、符号链接和特殊文件会被拒绝，解压总大小有上限。返回：`200`
+`{"ui_dir","source","upgraded_at","bytes"}`；未配置 `ui`（或 `ui_update_url`）或已有升级
+进行中时 `409`；下载失败 `502`；压缩包无效 `422`。`/api/v1/capabilities` 中的
+`resources.ui_upgrade` 为 `{"available","source"}`。
+
+`GET /api/v1/core/upgrade` 返回 `core_update_repo` 最新 release 的
+`{"current","latest","asset","update_available","source"}`；比较版本时去掉前导 `v` 与
+`-tidal` 后缀。`POST /api/v1/core/upgrade` 按本机架构选择 release 资产（依据
+`install/friendly-filenames.json` 的 `dae-<friendlyName>.zip`，匹配 `GOARCH` 及构建信息
+中的 `GOARM`/`GOAMD64`/`GOMIPS`/`GORISCV64`，并可回退到兼容的基线构建），下载（上限
+128 MiB），若 release 带 `.dgst` 则校验 sha256，把二进制写到当前可执行文件旁的 `dae.new`，
+运行 `dae.new --version`（10 秒）做冒烟测试，旧文件保留为 `dae.bak`，再把新文件改名覆盖
+可执行文件。返回 `202` `{"from","to","asset"}`，约 1 秒后以 SIGTERM 正常退出，由服务管理器
+（procd `respawn`、systemd `Restart=`）拉起新版本；没有服务管理器时 dae 会保持停止。
+`409` 表示未启用或已在升级，`502` 表示 GitHub 或下载失败，`404` 表示没有 release 或没有
+本机资产，`422` 表示压缩包、校验或冒烟测试失败，此时正在运行的二进制保持不变。
+`resources.core_upgrade` 为 `{"available","source"}`，在 Linux 上且可执行文件可替换时为
+可用。对应的 release 资产由 `.github/workflows/joey-release.yml` 发布。
+
 ## 日志
 
 API 写入 dae 的常规日志：

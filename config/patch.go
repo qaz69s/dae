@@ -158,6 +158,50 @@ func formatFilterLine(functions []*config_parser.Function) string {
 	return strings.Join(parts, " && ")
 }
 
+// DialerProxyTransits returns the groups reached from seeds through
+// dialer_proxy references (directly or transitively) that are not in seeds
+// themselves, in config order. A group used only as a transit carries the
+// traffic of the groups chained behind it, so it needs health checks too.
+func DialerProxyTransits(groups []Group, seeds map[string]struct{}) []string {
+	index := make(map[string]int, len(groups))
+	for i, g := range groups {
+		index[g.Name] = i
+	}
+	reached := make(map[string]struct{}, len(seeds))
+	var queue []string
+	for name := range seeds {
+		reached[name] = struct{}{}
+		queue = append(queue, name)
+	}
+	added := make(map[string]struct{})
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		i, ok := index[name]
+		if !ok {
+			continue
+		}
+		for _, e := range GroupDialerProxyEdges(groups[i]) {
+			if e.Via == "" {
+				continue
+			}
+			if _, seen := reached[e.Via]; seen {
+				continue
+			}
+			reached[e.Via] = struct{}{}
+			added[e.Via] = struct{}{}
+			queue = append(queue, e.Via)
+		}
+	}
+	var out []string
+	for _, g := range groups {
+		if _, ok := added[g.Name]; ok {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
 // ValidateGroupDialerProxy checks the dialer_proxy references of groups.
 func ValidateGroupDialerProxy(groups []Group) error {
 	index := make(map[string]int, len(groups))

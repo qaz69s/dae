@@ -8,6 +8,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/daeuniverse/dae/component/nativeapi"
 	"github.com/daeuniverse/dae/config"
+	"github.com/daeuniverse/outbound/protocol/direct"
 	"github.com/sirupsen/logrus"
 )
 
@@ -29,11 +31,29 @@ func nativeAPIConfig(conf *config.Config) nativeapi.Config {
 		AllowOrigins:           conf.Api.AllowOrigins,
 		AllowedHosts:           conf.Api.AllowedHosts,
 		UI:                     conf.Api.UI,
+		UIUpdateURL:            conf.Api.UIUpdateURL,
+		CoreUpdateRepo:         conf.Api.CoreUpdateRepo,
+		UpgradeHTTPClient:      nativeAPIUpgradeHTTPClient(conf),
 		EngineName:             nativeapi.EngineName,
 		EngineVersion:          config.Version,
 		BuildRevision:          build.Revision,
 		BuildTarget:            build.Target,
 		BuildBuiltAt:           build.BuildTime,
+	}
+}
+
+// nativeAPIUpgradeHTTPClient downloads UI and core upgrades the way subscriptions are
+// fetched: through a direct dialer carrying dae's socket mark, so the request
+// never loops back into dae's own datapath. Each upgrade sets its own
+// deadline, so the client has none.
+func nativeAPIUpgradeHTTPClient(conf *config.Config) func() *http.Client {
+	fallbackResolver := conf.Global.FallbackResolver
+	soMark := conf.Global.SoMarkFromDae
+	mptcp := conf.Global.Mptcp
+	return func() *http.Client {
+		dialers := direct.NewDirectDialers(fallbackResolver)
+		client := newHTTPClientForDialer(dialers.Symmetric, 0, soMark, mptcp)
+		return &client
 	}
 }
 

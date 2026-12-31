@@ -292,3 +292,46 @@ routing { fallback: direct }
 		t.Fatalf("order %v does not put transits first", order)
 	}
 }
+
+func TestDialerProxyTransitsFollowsChains(t *testing.T) {
+	conf, err := parseGroupsConfig(t, `
+    entry {
+        filter: subtag(entry)
+        policy: min_moving_avg
+        dialer_proxy: mid
+    }
+    mid {
+        filter: subtag(mid)
+        filter: subtag(mid2) [dialer_proxy: edge]
+        policy: min_moving_avg
+    }
+    edge {
+        filter: subtag(edge)
+        policy: min_moving_avg
+    }
+    unrelated {
+        filter: subtag(x)
+        policy: min_moving_avg
+        dialer_proxy: other
+    }
+    other {
+        filter: subtag(other)
+        policy: min_moving_avg
+    }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := DialerProxyTransits(conf.Group, map[string]struct{}{"entry": {}})
+	if strings.Join(got, ",") != "mid,edge" {
+		t.Fatalf("transits = %v, want [mid edge]", got)
+	}
+	// A transit already referenced by routing is not reported again.
+	got = DialerProxyTransits(conf.Group, map[string]struct{}{"entry": {}, "mid": {}})
+	if strings.Join(got, ",") != "edge" {
+		t.Fatalf("transits = %v, want [edge]", got)
+	}
+	if got := DialerProxyTransits(conf.Group, map[string]struct{}{"proxy": {}}); len(got) != 0 {
+		t.Fatalf("transits of a group without dialer_proxy = %v", got)
+	}
+}

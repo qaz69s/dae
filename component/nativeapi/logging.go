@@ -97,6 +97,8 @@ var fixedRouteTemplates = map[string]string{
 	"/api/v1/operations/reload":       "/api/v1/operations/reload",
 	"/api/v1/operations/suspend":      "/api/v1/operations/suspend",
 	"/api/v1/operations/resume":       "/api/v1/operations/resume",
+	"/api/v1/ui/upgrade":              "/api/v1/ui/upgrade",
+	"/api/v1/core/upgrade":            "/api/v1/core/upgrade",
 	"/api/v1/config":                  "/api/v1/config",
 	"/api/v1/config/validate":         "/api/v1/config/validate",
 	"/api/v1/config/sources":          "/api/v1/config/sources",

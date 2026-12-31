@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -91,6 +92,34 @@ func (a Api) Validate() error {
 		if err := validateAPIUIDir(a.UI); err != nil {
 			return fmt.Errorf("api.ui: %w", err)
 		}
+	}
+	if a.UIUpdateURL != "" {
+		if err := validateAPIUIUpdateURL(a.UIUpdateURL); err != nil {
+			return fmt.Errorf("api.ui_update_url: %w", err)
+		}
+	}
+	if a.CoreUpdateRepo != "" && !apiCoreRepoPattern.MatchString(a.CoreUpdateRepo) {
+		return fmt.Errorf("api.core_update_repo %q: must be owner/repo", a.CoreUpdateRepo)
+	}
+	return nil
+}
+
+var apiCoreRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// validateAPIUIUpdateURL requires an absolute http(s) URL without userinfo.
+func validateAPIUIUpdateURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("%q: scheme must be http or https", raw)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("%q: URL must have a host", raw)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%q: URL must not carry credentials", raw)
 	}
 	return nil
 }
