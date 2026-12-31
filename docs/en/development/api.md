@@ -574,6 +574,39 @@ build injects, or, for a plain `go build`/`go install`, the module or VCS
 version. `build` carries `revision`, `target` and `built_at` from the Go build
 information, with `null` for whatever the build does not know.
 
+### Online upgrades
+
+`POST /api/v1/ui/upgrade` (token required, no body; any body is ignored and the
+URL is never taken from the client) downloads `ui_update_url` directly (redirects
+followed, 120 s timeout, at most 64 MiB), extracts it into a temporary sibling of
+`ui` and swaps it in: the current directory becomes `<ui>.bak` (an older backup is
+removed first) and the new tree takes its place; a failed swap is rolled back.
+The archive may hold `index.html` at its root or under a single top-level
+directory such as `dist/`. Entries that escape the directory, symlinks and special
+files are rejected, and the extracted size is capped. Answers: `200`
+`{"ui_dir","source","upgraded_at","bytes"}`; `409` when `ui` (or
+`ui_update_url`) is not configured or another upgrade is running; `502` when the
+download fails; `422` for a bad archive. `resources.ui_upgrade` in
+`/api/v1/capabilities` is `{"available","source"}`.
+
+`GET /api/v1/core/upgrade` reports `{"current","latest","asset","update_available","source"}`
+for the latest release of `core_update_repo`; versions compare after dropping a
+leading `v` and a `-tidal` suffix. `POST /api/v1/core/upgrade` picks the release
+asset for this machine (`dae-<friendlyName>.zip` from
+`install/friendly-filenames.json`, matched on `GOARCH` plus the recorded `GOARM`,
+`GOAMD64`, `GOMIPS` or `GORISCV64`, falling back to compatible baseline builds),
+downloads it (at most 128 MiB), verifies its `.dgst` sha256 when the release has
+one, writes the binary next to the running executable as `dae.new`, runs
+`dae.new --version` (10 s), keeps the old binary as `dae.bak` and renames the new
+one over the executable. It answers `202` `{"from","to","asset"}` and about a
+second later stops dae with SIGTERM, so the service manager (procd `respawn`,
+systemd `Restart=`) starts the new binary; without one, dae stays stopped. `409`
+means disabled or already running, `502` a GitHub or download failure, `404` no
+release or no asset for this machine, and `422` a bad archive, checksum or smoke
+test, which leaves the running binary untouched. `resources.core_upgrade` is
+`{"available","source"}`, available on Linux when the executable can be replaced.
+Release assets for this come from `.github/workflows/joey-release.yml`.
+
 ## Logging
 
 The API writes to dae's normal log:

@@ -11,6 +11,8 @@
   "linux-mips64": { "friendlyName": "linux-mips64" },
   "linux-mipsle": { "friendlyName": "linux-mips32le" },
   "linux-mips": { "friendlyName": "linux-mips32" },
+  "linux-mipslesoftfloat": { "friendlyName": "linux-mips32le_softfloat" },
+  "linux-mipssoftfloat": { "friendlyName": "linux-mips32_softfloat" },
   "linux-riscv64": { "friendlyName": "linux-riscv64" },
   "linux-riscv64rva20u64": { "friendlyName": "linux-riscv64_rva20u64" },
   "linux-riscv64rva22u64": { "friendlyName": "linux-riscv64_rva22u64" },

@@ -53,6 +53,8 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request, full bo
 			"routing_trace":        "/api/v1/routing/trace",
 			"operations":           "/api/v1/operations/{operation_id}",
 			"geodata":              "/api/v1/geodata",
+			"ui_upgrade":           "/api/v1/ui/upgrade",
+			"core_upgrade":         "/api/v1/core/upgrade",
 			"auth_setup":           nil,
 			"auth_login":           nil,
 			"auth_logout":          nil,
@@ -363,6 +365,14 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		resources["reload"] = map[string]any{"available": false}
 		resources["suspend"] = map[string]any{"available": false}
 		resources["resume"] = map[string]any{"available": false}
+	}
+	resources["ui_upgrade"] = map[string]any{
+		"available": s.uiUpgradeAvailable(),
+		"source":    s.cfg.UIUpdateURL,
+	}
+	resources["core_upgrade"] = map[string]any{
+		"available": s.coreUpgradeAvailable(),
+		"source":    s.cfg.CoreUpdateRepo,
 	}
 
 	writeJSON(w, http.StatusOK, Capabilities{

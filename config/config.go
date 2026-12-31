@@ -196,6 +196,12 @@ type Api struct {
 	AllowOrigins           []string `mapstructure:"allow_origins"`
 	AllowedHosts           []string `mapstructure:"allowed_hosts"`
 	UI                     string   `mapstructure:"ui"`
+	// UIUpdateURL is the zip archive POST /api/v1/ui/upgrade downloads to
+	// replace the UI directory. Empty disables online UI upgrades.
+	UIUpdateURL string `mapstructure:"ui_update_url" default:"https://github.com/qaz69s/zashboard/releases/latest/download/dist-no-fonts.zip"`
+	// CoreUpdateRepo is the GitHub owner/repo whose latest release
+	// /api/v1/core/upgrade installs. Empty disables online core upgrades.
+	CoreUpdateRepo string `mapstructure:"core_update_repo" default:"qaz69s/dae"`
 	// ConfigWrite permits control callers to replace editable config sources
 	// over the native API. It requires a listener secret.
 	ConfigWrite bool `mapstructure:"config_write" default:"false"`

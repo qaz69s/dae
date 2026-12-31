@@ -365,3 +365,48 @@ api {
 		t.Fatalf("api.ui = %q, want %q", conf.Api.UI, dir)
 	}
 }
+
+func TestApiUpgradeDefaultsAndValidation(t *testing.T) {
+	conf := parseAPIConfig(t, `
+api {
+    enabled: true
+    secret: 'operator-token-123456'
+}
+`)
+	if got, want := conf.Api.UIUpdateURL, "https://github.com/qaz69s/zashboard/releases/latest/download/dist-no-fonts.zip"; got != want {
+		t.Fatalf("api.ui_update_url default = %q, want %q", got, want)
+	}
+	if got, want := conf.Api.CoreUpdateRepo, "qaz69s/dae"; got != want {
+		t.Fatalf("api.core_update_repo default = %q, want %q", got, want)
+	}
+	if err := conf.Api.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	conf = parseAPIConfig(t, `
+api {
+    enabled: true
+    secret: 'operator-token-123456'
+    ui_update_url: ''
+    core_update_repo: ''
+}
+`)
+	if conf.Api.UIUpdateURL != "" || conf.Api.CoreUpdateRepo != "" {
+		t.Fatalf("explicit empty values not kept: %q %q", conf.Api.UIUpdateURL, conf.Api.CoreUpdateRepo)
+	}
+
+	for _, bad := range []Api{
+		{UIUpdateURL: "file:///tmp/dist.zip"},
+		{UIUpdateURL: "https://user:pass@example.com/dist.zip"},
+		{UIUpdateURL: "dist.zip"},
+		{CoreUpdateRepo: "qaz69s"},
+		{CoreUpdateRepo: "https://github.com/qaz69s/dae"},
+	} {
+		bad.Enabled = true
+		bad.Listen = "127.0.0.1:9527"
+		bad.Secret = "operator-token-123456"
+		if err := bad.Validate(); err == nil {
+			t.Errorf("Validate(%+v) succeeded", bad)
+		}
+	}
+}

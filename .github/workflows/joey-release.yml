@@ -1,0 +1,200 @@
+name: Joey Release
+run-name: Joey release v${{ inputs.version }} by @${{ github.actor }}
+
+# Publishes the binaries the OpenWrt `joey` package and the native API's
+# POST /api/v1/core/upgrade install. Each asset is dae-<friendlyName>.zip
+# (install/friendly-filenames.json) holding one binary named
+# dae-<friendlyName>, plus dae-<friendlyName>.zip.dgst in release.yml's
+# checksum format. The build matches the joey package: Version=<version>-tidal,
+# MaxMatchSetLen_=1024, and the `trace` tag wherever the Makefile builds it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v, e.g. 2.1.4 (tag v2.1.4, binary reports 2.1.4-tidal)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: joey-release
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight (version, tag, asset names)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - name: Checkout codebase
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and refuse an existing tag
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::version '$INPUT_VERSION' must look like 2.1.4"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::tag v$version already exists; pick a new version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Assert release asset names are unique
+        run: ./scripts/check-asset-names.sh install/friendly-filenames.json
+
+  build:
+    needs: [preflight]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goarch: amd64, goamd64: v1 }
+          - { goarch: arm64 }
+          - { goarch: arm, goarm: 7 }
+          - { goarch: arm, goarm: 6 }
+          - { goarch: arm, goarm: 5 }
+          - { goarch: mipsle }
+          - { goarch: mipsle, gomips: softfloat }
+          - { goarch: mips }
+          - { goarch: mips, gomips: softfloat }
+          - { goarch: riscv64 }
+    runs-on: ubuntu-26.04
+    env:
+      GOOS: linux
+      GOARCH: ${{ matrix.goarch }}
+      GOARM: ${{ matrix.goarm }}
+      GOAMD64: ${{ matrix.goamd64 }}
+      GOMIPS: ${{ matrix.gomips }}
+      CGO_ENABLED: 0
+      VERSION: ${{ needs.preflight.outputs.version }}-tidal
+    steps:
+      - name: Checkout codebase
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.preflight.outputs.sha }}
+
+      - name: Resolve asset name
+        run: |
+          set -euo pipefail
+          # Only softfloat MIPS legs add the float mode to the key; a plain
+          # mips/mipsle leg is Go's default hardfloat build.
+          key="$GOOS-$GOARCH$GOARM$GOAMD64$GOMIPS"
+          if ! _NAME=$(jq -er --arg k "$key" '.[$k].friendlyName' < install/friendly-filenames.json); then
+            echo "::error::no friendly filename for matrix key '$key' in install/friendly-filenames.json"
+            exit 1
+          fi
+          echo "GOOS: $GOOS, GOARCH: $GOARCH, GOARM: $GOARM, GOAMD64: $GOAMD64, GOMIPS: $GOMIPS"
+          echo "matrix key: $key -> ASSET_NAME: $_NAME"
+          echo "ASSET_NAME=$_NAME" >> "$GITHUB_ENV"
+
+      - name: Set up Go 1.27
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27
+          cache: false
+
+      - name: Cache Go modules
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-go-mod-1.27-${{ hashFiles('**/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-go-mod-1.27-
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang-22 llvm-22
+
+      - name: Get project dependencies
+        run: |
+          git submodule update --init --recursive
+          go mod download -modcacherw
+
+      - name: Build dae
+        env:
+          GOFLAGS: "-modcacherw"
+        run: |
+          set -euo pipefail
+          # make generates the eBPF objects (control/control.go, and
+          # trace/trace.go wherever the Makefile supports trace) and builds
+          # with the tags it recorded in .build_tags.
+          make OUTPUT=pkgdir/usr/bin/dae VERSION="$VERSION" MAX_MATCH_SET_LEN=1024 CLANG=clang-22 STRIP=llvm-strip-22
+          mkdir -p zip bundled
+          install -Dm755 pkgdir/usr/bin/dae "zip/dae-$ASSET_NAME"
+
+      - name: Assert artifact build inputs (trace tag, GOEXPERIMENT)
+        run: ./scripts/check-artifact-build-env.sh "pkgdir/usr/bin/dae" "$GOARCH"
+
+      - name: Assert the binary reports the joey version
+        run: |
+          set -euo pipefail
+          go version -m pkgdir/usr/bin/dae | tee buildinfo.txt
+          grep -F -- "-X github.com/daeuniverse/dae/cmd.Version=$VERSION" buildinfo.txt
+          grep -F -- "-X github.com/daeuniverse/dae/common/consts.MaxMatchSetLen_=1024" buildinfo.txt
+
+      - name: Smoking test
+        if: matrix.goarch == 'amd64'
+        run: ./pkgdir/usr/bin/dae --version
+
+      - name: Create binary archive
+        run: |
+          cd zip
+          zip -9v "../bundled/dae-$ASSET_NAME.zip" "dae-$ASSET_NAME"
+
+      - name: Create signature
+        run: |
+          cd bundled
+          for FILE in *; do
+            echo "$(md5sum $FILE)""  md5" >> $FILE.dgst
+            echo "$(shasum -a 1 $FILE)""  sha1" >> $FILE.dgst
+            echo "$(shasum -a 256 $FILE)""  sha256" >> $FILE.dgst
+            echo "$(shasum -a 512 $FILE)""  sha512" >> $FILE.dgst
+          done
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: dae-${{ env.ASSET_NAME }}
+          path: ./bundled/*
+          if-no-files-found: error
+
+  release:
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@c850b930e6ba138125429b7e5c93fc707a7f8427 # v4.1.4
+        with:
+          path: release/
+
+      - name: Show files to upload
+        run: ls -lh release/*/*
+
+      - name: Publish release v${{ needs.preflight.outputs.version }}
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: v${{ needs.preflight.outputs.version }}
+          target_commitish: ${{ needs.preflight.outputs.sha }}
+          name: v${{ needs.preflight.outputs.version }}
+          make_latest: true
+          prerelease: false
+          files: release/*/*

@@ -494,6 +494,16 @@ api {
     # Empty disables UI hosting.
     #ui: '/usr/share/doona'
 
+    # Zip archive POST /api/v1/ui/upgrade downloads directly and swaps into ui (the previous
+    # tree is kept as <ui>.bak). index.html may sit at the archive root or under one top-level
+    # directory such as dist/. The URL is never taken from the client. Empty disables it.
+    #ui_update_url: 'https://github.com/qaz69s/zashboard/releases/latest/download/dist-no-fonts.zip'
+
+    # GitHub owner/repo whose latest release GET/POST /api/v1/core/upgrade checks and installs.
+    # The asset for this machine replaces the running executable (old one kept as .bak) after a
+    # --version smoke test, then dae exits so its service manager restarts it. Empty disables it.
+    #core_update_repo: 'qaz69s/dae'
+
     ##### Configuration writes.
 
     # Allow control callers to replace editable configuration sources over the API.

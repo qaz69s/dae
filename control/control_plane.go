@@ -930,6 +930,15 @@ func NewControlPlaneWithContextOptions(
 		}
 		log.Infof("Health check will only verify %d outbounds referenced by routing rules: %v",
 			len(names), names)
+		// A group used only as a dialer_proxy transit is never named by a
+		// routing rule, yet it carries every connection of the groups chained
+		// behind it; without its own checks it would never get a latency.
+		if transits := config.DialerProxyTransits(groups, referencedOutbounds); len(transits) > 0 {
+			for _, name := range transits {
+				referencedOutbounds[name] = struct{}{}
+			}
+			log.Infof("Health check will also verify %d dialer_proxy transit groups: %v", len(transits), transits)
+		}
 	} else {
 		log.Warnln("No outbounds referenced by routing rules; all outbounds will be health-checked")
 		// If no outbounds are referenced (e.g., all rules use logical operators),
