@@ -121,3 +121,90 @@ func isUDPNetwork(network string) bool {
 	}
 	return false
 }
+
+// GroupMembersResult is what BuildGroupMembers made of a group's members.
+type GroupMembersResult struct {
+	Dialers     []*dialer.Dialer
+	Annotations []*dialer.Annotation
+	// Owned lists the instances built for this group; the caller closes them
+	// with the generation. Members shared with the dialer set are not listed.
+	Owned []*dialer.Dialer
+	// Chained counts the chained members per transit group, Direct the
+	// members with a direct first hop, LeftOut the nodes dropped because they
+	// cannot be chained (tsubasa).
+	Chained map[string]int
+	Direct  int
+	LeftOut int
+}
+
+// BuildGroupMembers turns a group's filtered members (from
+// FilterAndAnnotateWithDialerProxy) into the dialers the group selects from.
+// A member whose annotation names a transit group gets its own chained
+// instance built with chainOption(via); a member without one stays direct,
+// cloned with groupOption when the group overrides check options and shared
+// with the dialer set otherwise. Chained instances are always separate, so a
+// node held directly and behind a transit (in this group or another), or
+// behind two transits, keeps separate health, latency and statistics.
+//
+// A node that cannot be chained (ErrDialerProxyUnsupported) is left out with
+// a warning; any other chaining failure is returned and never replaced by a
+// direct instance.
+func BuildGroupMembers(ctx context.Context, groupName string, dialers []*dialer.Dialer, annos []*dialer.Annotation,
+	groupOption *dialer.GlobalOption, chainOption func(via string) (*dialer.GlobalOption, error), log logrusLogger) (*GroupMembersResult, error) {
+	if len(dialers) != len(annos) {
+		return nil, fmt.Errorf("[CODE BUG]: %d dialers and %d annotations", len(dialers), len(annos))
+	}
+	res := &GroupMembersResult{
+		Dialers:     make([]*dialer.Dialer, 0, len(dialers)),
+		Annotations: make([]*dialer.Annotation, 0, len(annos)),
+		Chained:     make(map[string]int),
+	}
+	fail := func(err error) (*GroupMembersResult, error) {
+		for _, d := range res.Owned {
+			_ = d.Close()
+		}
+		return nil, err
+	}
+	for i, d := range dialers {
+		anno := annos[i]
+		if anno == nil {
+			anno = &dialer.Annotation{}
+		}
+		if via := anno.DialerProxy; via != "" {
+			option, err := chainOption(via)
+			if err != nil {
+				return fail(err)
+			}
+			chained, err := dialer.NewChainedDialer(ctx, option, d)
+			if err != nil {
+				if errors.Is(err, dialer.ErrDialerProxyUnsupported) {
+					if log != nil {
+						log.Warnf(`Group "%v": node "%v" is left out of dialer_proxy "%v": %v`, groupName, d.Property().Name, via, err)
+					}
+					res.LeftOut++
+					continue
+				}
+				return fail(fmt.Errorf(`group "%v": chain node "%v" behind group "%v": %w`, groupName, d.Property().Name, via, err))
+			}
+			res.Owned = append(res.Owned, chained)
+			res.Dialers = append(res.Dialers, chained)
+			res.Annotations = append(res.Annotations, anno)
+			res.Chained[via]++
+			continue
+		}
+		res.Direct++
+		if groupOption != nil {
+			clone := d.CloneWithGlobalOptionContext(ctx, groupOption)
+			res.Owned = append(res.Owned, clone)
+			d = clone
+		}
+		res.Dialers = append(res.Dialers, d)
+		res.Annotations = append(res.Annotations, anno)
+	}
+	return res, nil
+}
+
+// logrusLogger is the part of a logger BuildGroupMembers uses.
+type logrusLogger interface {
+	Warnf(format string, args ...any)
+}

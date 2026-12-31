@@ -189,7 +189,7 @@ func memberIDsOf(dialers []*dialer.Dialer) []string {
 // chainedMemberIDOf is the member ID of a node instance chained behind group
 // via that shares its group with another instance of the same node.
 func chainedMemberIDOf(nodeID, via string) string {
-	return nodeIDPrefix + digest(nodeID+"\x00dialer_proxy\x00"+via)[:idDigestBytes*2]
+	return nodeIDPrefix + digest(nodeID + "\x00dialer_proxy\x00" + via)[:idDigestBytes*2]
 }
 
 // dialerProxyOf names the transit group a dialer instance dials through, or

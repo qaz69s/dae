@@ -748,43 +748,15 @@ func NewControlPlaneWithContextOptions(
 			chainOptions[via] = o
 			return o, nil
 		}
-		newDialers := make([]*dialer.Dialer, 0, len(dialers))
-		newAnnos := make([]*dialer.Annotation, 0, len(annos))
-		chainedCount := make(map[string]int)
-		directCount := 0
-		for i, d := range dialers {
-			if via := annos[i].DialerProxy; via != "" {
-				chainOption, err := chainOptionFor(via)
-				if err != nil {
-					return nil, err
-				}
-				// Every chained member gets its own instance, even when the
-				// same node also sits in an ordinary group, in this group
-				// directly, or behind another transit: health and stats of a
-				// chain must not mix with the node's other instances.
-				chained, err := dialer.NewChainedDialer(context.Background(), chainOption, d)
-				if err != nil {
-					if stderrors.Is(err, dialer.ErrDialerProxyUnsupported) {
-						log.Warnf(`Group "%v": node "%v" is left out of dialer_proxy "%v": %v`, group.Name, d.Property().Name, via, err)
-						continue
-					}
-					return nil, fmt.Errorf(`group "%v": chain node "%v" behind group "%v": %w`, group.Name, d.Property().Name, via, err)
-				}
-				deferFuncs = append(deferFuncs, chained.Close)
-				newDialers = append(newDialers, chained)
-				newAnnos = append(newAnnos, annos[i])
-				chainedCount[via]++
-				continue
-			}
-			directCount++
-			if groupOption != nil {
-				newDialer := d.CloneWithGlobalOptionContext(context.Background(), groupOption)
-				deferFuncs = append(deferFuncs, newDialer.Close)
-				d = newDialer
-			}
-			newDialers = append(newDialers, d)
-			newAnnos = append(newAnnos, annos[i])
+		members, err := outbound.BuildGroupMembers(context.Background(), group.Name, dialers, annos, groupOption, chainOptionFor, log)
+		if err != nil {
+			return nil, err
 		}
+		for _, owned := range members.Owned {
+			deferFuncs = append(deferFuncs, owned.Close)
+		}
+		chainedCount, directCount := members.Chained, members.Direct
+		newDialers, newAnnos := members.Dialers, members.Annotations
 		if groupOption != nil {
 			log.Infof(`Group "%v"'s check option has been override.`, group.Name)
 		}
