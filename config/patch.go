@@ -96,11 +96,66 @@ func patchMustOutbound(params *Config) error {
 	return nil
 }
 
-// patchGroupDialerProxy validates group dialer_proxy references: the transit
-// group must exist, must not be the group itself, and the chain formed by the
-// references must not contain a cycle.
+// patchGroupDialerProxy validates group dialer_proxy references, both the
+// group option and the [dialer_proxy: ...] filter annotations: the transit
+// group must exist, must not be the group itself, and the chain formed by all
+// references together must not contain a cycle.
 func patchGroupDialerProxy(params *Config) error {
 	return ValidateGroupDialerProxy(params.Group)
+}
+
+// DialerProxyEdge is one dialer_proxy reference of a group: the group option
+// (Filter < 0) or the annotation of filter line Filter.
+type DialerProxyEdge struct {
+	Via    string
+	Filter int
+}
+
+// FilterAnnotationDialerProxy returns the [dialer_proxy: ...] value of one
+// filter line's annotation, and whether the line sets one. As for every filter
+// annotation, only the first setting counts.
+func FilterAnnotationDialerProxy(annotation []*config_parser.Param) (string, bool) {
+	for _, param := range annotation {
+		if param != nil && param.Key == "dialer_proxy" {
+			return strings.TrimSpace(param.Val), true
+		}
+	}
+	return "", false
+}
+
+// GroupDialerProxyEdges lists every dialer_proxy reference of a group: the
+// group option first, then the filter annotations in line order.
+func GroupDialerProxyEdges(g Group) []DialerProxyEdge {
+	var edges []DialerProxyEdge
+	if g.DialerProxy != "" {
+		edges = append(edges, DialerProxyEdge{Via: strings.TrimSpace(g.DialerProxy), Filter: -1})
+	}
+	for i, annotation := range g.FilterAnnotation {
+		if via, ok := FilterAnnotationDialerProxy(annotation); ok {
+			edges = append(edges, DialerProxyEdge{Via: via, Filter: i})
+		}
+	}
+	return edges
+}
+
+func (e DialerProxyEdge) describe(g Group) string {
+	if e.Filter < 0 || e.Filter >= len(g.Filter) {
+		if e.Filter < 0 {
+			return "dialer_proxy"
+		}
+		return "filter annotation dialer_proxy"
+	}
+	return fmt.Sprintf("filter annotation dialer_proxy (on \"filter: %v\")", formatFilterLine(g.Filter[e.Filter]))
+}
+
+func formatFilterLine(functions []*config_parser.Function) string {
+	parts := make([]string, 0, len(functions))
+	for _, f := range functions {
+		if f != nil {
+			parts = append(parts, f.String(true, false, true))
+		}
+	}
+	return strings.Join(parts, " && ")
 }
 
 // ValidateGroupDialerProxy checks the dialer_proxy references of groups.
@@ -110,45 +165,85 @@ func ValidateGroupDialerProxy(groups []Group) error {
 		index[g.Name] = i
 	}
 	for _, g := range groups {
-		via := strings.TrimSpace(g.DialerProxy)
-		if g.DialerProxy == "" {
-			continue
-		}
-		if via == "" {
-			return fmt.Errorf("group %q: dialer_proxy must name a group", g.Name)
-		}
-		if via == g.Name {
-			return fmt.Errorf("group %q: dialer_proxy cannot refer to the group itself", g.Name)
-		}
-		if _, ok := index[via]; !ok {
-			if via == consts.OutboundDirect.String() || via == consts.OutboundBlock.String() {
-				return fmt.Errorf("group %q: dialer_proxy %q is a built-in outbound, not a group; remove dialer_proxy to dial directly", g.Name, via)
+		for _, e := range GroupDialerProxyEdges(g) {
+			what := e.describe(g)
+			if e.Via == "" {
+				return fmt.Errorf("group %q: %s must name a group", g.Name, what)
 			}
-			return fmt.Errorf("group %q: dialer_proxy refers to group %q, which does not exist", g.Name, via)
+			if e.Via == g.Name {
+				return fmt.Errorf("group %q: %s cannot refer to the group itself", g.Name, what)
+			}
+			if _, ok := index[e.Via]; !ok {
+				if e.Via == consts.OutboundDirect.String() || e.Via == consts.OutboundBlock.String() {
+					hint := "remove dialer_proxy to dial directly"
+					if e.Filter >= 0 {
+						hint = "remove the annotation to dial directly"
+						if g.DialerProxy != "" {
+							hint = "put the line in a group without dialer_proxy to dial directly"
+						}
+					}
+					return fmt.Errorf("group %q: %s %q is a built-in outbound, not a group; %s", g.Name, what, e.Via, hint)
+				}
+				return fmt.Errorf("group %q: %s refers to group %q, which does not exist", g.Name, what, e.Via)
+			}
 		}
 	}
-	// Each group has at most one transit, so the references form a functional
-	// graph: walking from every group either ends or revisits a group.
-	for _, g := range groups {
-		path := []string{g.Name}
-		seen := map[string]bool{g.Name: true}
-		cur := g
-		for cur.DialerProxy != "" {
-			next := groups[index[strings.TrimSpace(cur.DialerProxy)]]
-			path = append(path, next.Name)
-			if seen[next.Name] {
-				return fmt.Errorf("group %q: dialer_proxy forms a cycle: %s", g.Name, strings.Join(path, " -> "))
+	// With filter annotations a group can reference several transit groups,
+	// so the references form a general directed graph. A depth-first walk
+	// from each group in config order reports the first cycle it meets.
+	const (
+		unvisited = iota
+		onPath
+		done
+	)
+	state := make([]int, len(groups))
+	var path []string
+	var walk func(i int) error
+	walk = func(i int) error {
+		state[i] = onPath
+		path = append(path, groups[i].Name)
+		seen := map[string]bool{}
+		for _, e := range GroupDialerProxyEdges(groups[i]) {
+			if seen[e.Via] {
+				continue
 			}
-			seen[next.Name] = true
-			cur = next
+			seen[e.Via] = true
+			j := index[e.Via]
+			switch state[j] {
+			case onPath:
+				start := 0
+				for k, name := range path {
+					if name == groups[j].Name {
+						start = k
+						break
+					}
+				}
+				cycle := append(append([]string{}, path[start:]...), groups[j].Name)
+				return fmt.Errorf("group %q: dialer_proxy forms a cycle: %s", groups[j].Name, strings.Join(cycle, " -> "))
+			case unvisited:
+				if err := walk(j); err != nil {
+					return err
+				}
+			}
+		}
+		path = path[:len(path)-1]
+		state[i] = done
+		return nil
+	}
+	for i := range groups {
+		if state[i] == unvisited {
+			if err := walk(i); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
 // GroupDialerProxyOrder returns group indexes ordered so that every transit
-// group comes before the groups chained behind it. Groups keep their config
-// order otherwise. The references must already be valid.
+// group (named by the group option or by a filter annotation) comes before
+// the groups chained behind it. Groups keep their config order otherwise. The
+// references must already be valid.
 func GroupDialerProxyOrder(groups []Group) []int {
 	index := make(map[string]int, len(groups))
 	for i, g := range groups {
@@ -161,8 +256,8 @@ func GroupDialerProxyOrder(groups []Group) []int {
 		if done[i] || depth > len(groups) {
 			return
 		}
-		if via := strings.TrimSpace(groups[i].DialerProxy); via != "" {
-			if j, ok := index[via]; ok {
+		for _, e := range GroupDialerProxyEdges(groups[i]) {
+			if j, ok := index[e.Via]; ok {
 				visit(j, depth+1)
 			}
 		}
