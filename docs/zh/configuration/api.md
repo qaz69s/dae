@@ -31,7 +31,7 @@ api {
 | `allow_origins` | 空 | 允许跨域访问的精确 HTTP(S) origin。 |
 | `allowed_hosts` | 空 | 额外接受的 Host authority；省略端口按 80 处理。 |
 | `ui` | 空 | 存放已构建前端的绝对目录，在 `/ui/` 下无凭证访问；非 `/api` 路径会重定向到这里；留空表示不托管前端。 |
-| `ui_update_url` | `https://github.com/qaz69s/zashboard/releases/latest/download/dist-no-fonts.zip` | `POST /api/v1/ui/upgrade` 安装到 `ui` 的 zip 包（见下文）；留空表示禁用在线升级前端。 |
+| `ui_update_url` | `https://github.com/qaz69s/zashboard/releases/latest/download/dist-no-fonts.zip` | `POST /api/v1/ui/upgrade` 安装到 `ui` 的 zip 包（见下文）；旁边有 `<url>.dgst` 时必须 sha256 一致，否则拒绝安装并保留当前面板；留空表示禁用在线升级前端。 |
 | `core_update_repo` | `qaz69s/dae` | `GET`/`POST /api/v1/core/upgrade` 检查并安装其最新 release 的 GitHub `owner/repo`（见下文）；留空表示禁用在线升级内核。 |
 | `upgrade_outbound` | 空 | 前端与内核在线升级下载所走的出站分组；留空表示按路由规则为下载域名选择出站，和局域网客户端一致；规则结果为 `direct` 时直连下载。 |
 | `config_write` | `false` | 是否允许通过 API 替换配置源。需要同时设置非空 `secret`，且配置目录符合下面的规范结构。 |

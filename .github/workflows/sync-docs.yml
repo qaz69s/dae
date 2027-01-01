@@ -20,10 +20,13 @@ on:
 
 jobs:
   check-docs:
+    # Upstream-only: publishes to daeuniverse/dae-docs with upstream's secrets.
+    if: github.repository == 'daeuniverse/dae'
     name: Check document
     uses: ./.github/workflows/check-docs.yml
 
   replicate-config:
+    if: github.repository == 'daeuniverse/dae'
     needs: [check-docs]
     name: Replicate relevant document
     runs-on: ubuntu-latest
@@ -54,6 +57,7 @@ jobs:
             ./docs/sync/*.md
 
   sync-to-dae-docs:
+    if: github.repository == 'daeuniverse/dae'
     needs: [replicate-config]
     name: Synchronize changes to dae-docs
     runs-on: ubuntu-latest

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -46,6 +47,9 @@ type UIUpgradeResult struct {
 	Source     string `json:"source"`
 	UpgradedAt string `json:"upgraded_at"`
 	Bytes      int64  `json:"bytes"`
+	// Verified is true when the archive matched the sha256 in the
+	// <source>.dgst published next to it.
+	Verified bool `json:"verified"`
 }
 
 // uiUpgradeError classifies a failed upgrade into the status it answers.
@@ -121,7 +125,12 @@ func (s *Server) handleUIUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.log != nil {
-		s.log.WithFields(logrus.Fields{"source": result.Source, "ui_dir": result.UIDir, "bytes": result.Bytes}).Infoln("Native API UI: upgraded")
+		fields := logrus.Fields{"source": result.Source, "ui_dir": result.UIDir, "bytes": result.Bytes, "verified": result.Verified}
+		if result.Verified {
+			s.log.WithFields(fields).Infoln("Native API UI: upgraded")
+		} else {
+			s.log.WithFields(fields).Warnln("Native API UI: upgraded without a checksum (no .dgst beside the archive)")
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -139,6 +148,10 @@ func (s *Server) upgradeHTTPClient() *http.Client {
 // upgradeUI downloads source, extracts it next to uiDir and swaps it in.
 func upgradeUI(ctx context.Context, client *http.Client, source, uiDir, version string) (UIUpgradeResult, error) {
 	archive, err := downloadUIArchive(ctx, client, source, version)
+	if err != nil {
+		return UIUpgradeResult{}, err
+	}
+	verified, err := verifyUIArchiveDigest(ctx, client, source, version, archive)
 	if err != nil {
 		return UIUpgradeResult{}, err
 	}
@@ -167,7 +180,55 @@ func upgradeUI(ctx context.Context, client *http.Client, source, uiDir, version 
 		Source:     source,
 		UpgradedAt: time.Now().UTC().Format(time.RFC3339),
 		Bytes:      int64(len(archive)),
+		Verified:   verified,
 	}, nil
+}
+
+// verifyUIArchiveDigest checks archive against <source>.dgst, the release.yml
+// digest format ("<hex>  <file>  sha256") the dashboard's releases publish
+// beside each zip. A source without one (404, such as a mirror or a custom
+// build) is installed unverified; a digest that disagrees refuses the archive
+// and leaves the installed UI in place.
+func verifyUIArchiveDigest(ctx context.Context, client *http.Client, source, version string, archive []byte) (bool, error) {
+	u, err := url.Parse(source)
+	if err != nil {
+		return false, downloadError("digest url: %v", err)
+	}
+	u.Path += ".dgst"
+	if u.RawPath != "" {
+		u.RawPath += ".dgst"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return false, downloadError("build digest request: %v", err)
+	}
+	if version == "" {
+		version = "unknown"
+	}
+	req.Header.Set("User-Agent", "dae/"+version)
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, downloadError("download digest: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, downloadError("download digest: unexpected status %s", resp.Status)
+	}
+	digest, err := io.ReadAll(io.LimitReader(resp.Body, coreMaxDigestBytes+1))
+	if err != nil {
+		return false, downloadError("download digest: %v", err)
+	}
+	if len(digest) > coreMaxDigestBytes {
+		return false, archiveError("digest file exceeds %d bytes", coreMaxDigestBytes)
+	}
+	if err := verifyCoreDigest(archive, digest); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func downloadUIArchive(ctx context.Context, client *http.Client, source, version string) ([]byte, error) {

@@ -8,6 +8,9 @@ package nativeapi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -204,6 +207,10 @@ func newUIUpgradeServer(t *testing.T, archive []byte, status int) (*Server, stri
 			http.Redirect(w, r, "/dist.zip", http.StatusFound)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, ".dgst") {
+			http.NotFound(w, r)
+			return
+		}
 		w.WriteHeader(status)
 		_, _ = w.Write(archive)
 	}))
@@ -326,4 +333,38 @@ func TestUIUpgradeEndpointFailures(t *testing.T) {
 			t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func TestVerifyUIArchiveDigest(t *testing.T) {
+	archive := []byte("zip bytes")
+	sum := sha256.Sum256(archive)
+	good := hex.EncodeToString(sum[:]) + "  dist.zip  sha256\n"
+	for _, tc := range []struct {
+		name         string
+		status       int
+		body         string
+		wantVerified bool
+		wantErr      bool
+	}{
+		{"match", http.StatusOK, good, true, false},
+		{"mismatch", http.StatusOK, strings.Repeat("0", 64) + "  dist.zip  sha256\n", false, true},
+		{"no sha256 line", http.StatusOK, "garbage\n", false, true},
+		{"absent", http.StatusNotFound, "", false, false},
+		{"server error", http.StatusInternalServerError, "", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/releases/latest/download/dist.zip.dgst" {
+					t.Errorf("digest fetched from %q", r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer upstream.Close()
+			verified, err := verifyUIArchiveDigest(context.Background(), upstream.Client(), upstream.URL+"/releases/latest/download/dist.zip", "test", archive)
+			if (err != nil) != tc.wantErr || verified != tc.wantVerified {
+				t.Fatalf("verified=%v err=%v, want verified=%v err=%v", verified, err, tc.wantVerified, tc.wantErr)
+			}
+		})
+	}
 }

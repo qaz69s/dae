@@ -23,6 +23,8 @@ env:
 
 jobs:
   dispatch-downstream-workflow:
+    # Upstream-only: needs upstream's GitHub App secrets.
+    if: github.repository == 'daeuniverse/dae'
     runs-on: ubuntu-latest
     steps:
       - name: Generate GitHub auth token
