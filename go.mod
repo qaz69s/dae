@@ -3,7 +3,7 @@ module github.com/daeuniverse/dae
 go 1.27.5
 
 require (
-	github.com/AFK-in-RL/tsubasa v1.313.44-0.20261229072239-495f901a21a8
+	github.com/AFK-in-RL/tsubasa v1.314.67
 	github.com/adrg/xdg v0.5.3
 	github.com/antlr/antlr4/runtime/Go/antlr/v4 v4.0.0-20230305170008-8188dc5388df
 	github.com/cilium/ebpf v0.22.0
