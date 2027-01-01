@@ -34,6 +34,17 @@ domain(geosite:category-ads) -> block
 domain(geosite:cn)->direct
 ```
 
+### Rule providers
+
+```shell
+### mihomo rule-sets defined in section rule_provider
+ruleset(cn) -> direct             # expanded by the provider's behavior
+domain(ruleset:cn) -> direct      # only the domain entries
+dip(ruleset:telegram) -> my_group
+```
+
+See [rule-provider.md](rule-provider.md).
+
 ### Destination IP
 
 ```shell

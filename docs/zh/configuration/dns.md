@@ -139,6 +139,8 @@ dns {
             qname(geosite:google@cn) -> alidns # Also see: https://github.com/v2fly/domain-list-community#attributes
             qname(suffix: abc.com, keyword: google) -> googledns
             qname(full: ok.com, regex: '^yes') -> googledns
+            # rule_provider 规则集中的域名条目（见 rule-provider.md）。
+            # qname(ruleset:cn) -> alidns
             # DNS request type
             qtype(a, aaaa) -> alidns
             qtype(cname) -> googledns

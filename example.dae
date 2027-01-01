@@ -406,6 +406,28 @@ group {
     #}
 }
 
+# mihomo rule-sets (rule-providers). Optional.
+# See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/rule-provider.md for full examples.
+#rule_provider {
+#    # Downloaded through the outbound the routing below picks for github.com, cached in
+#    # <config dir>/rules/cn.mrs, refreshed every interval seconds (dae reloads when it changes).
+#    cn {
+#        url: 'https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/cn.mrs'
+#        behavior: domain        # domain | ipcidr | classical
+#        format: mrs             # mrs | yaml | text; empty infers it from the extension
+#        interval: 86400         # seconds or a duration (24h); 0 = no periodic refresh
+#    }
+#    telegram {
+#        url: 'https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geoip/telegram.mrs'
+#        behavior: ipcidr
+#    }
+#    my_rules {
+#        path: '/etc/dae/rules/my_rules.yaml'   # a local file instead of a url
+#        behavior: classical
+#        format: yaml
+#    }
+#}
+
 # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/routing.md for full examples.
 routing {
     ### Preset rules.
@@ -429,6 +451,11 @@ routing {
     l4proto(udp) && dport(443) -> block
     dip(geoip:cn) -> direct
     domain(geosite:cn) -> direct
+
+    # Rule providers (see rule_provider above):
+    #domain(ruleset:cn) -> direct
+    #dip(ruleset:telegram) -> my_group
+    #ruleset(my_rules) -> my_group
 
     fallback: my_group
 }

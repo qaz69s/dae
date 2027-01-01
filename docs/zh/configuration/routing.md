@@ -34,6 +34,17 @@ domain(geosite:category-ads) -> block
 domain(geosite:cn)->direct
 ```
 
+### 规则集
+
+```shell
+### rule_provider 段中定义的 mihomo 规则集
+ruleset(cn) -> direct             # 按规则集的 behavior 展开
+domain(ruleset:cn) -> direct      # 只取域名条目
+dip(ruleset:telegram) -> my_group
+```
+
+见 [rule-provider.md](rule-provider.md)。
+
 ### 目标 IP
 
 ```shell
