@@ -17,6 +17,10 @@ func dnsCachePolicyEqual(oldConf, newConf *config.Config) bool {
 	oldDNS, newDNS := oldConf.Dns, newConf.Dns
 	// The listener address does not change which answers DNS policy accepts.
 	oldDNS.Bind, newDNS.Bind = "", ""
+	// Cached answers were accepted under the previous rule-provider content.
+	if dnsRoutingUsesRuleSet(newDNS) {
+		return false
+	}
 	return dnsConfigFingerprint(oldDNS) == dnsConfigFingerprint(newDNS)
 }
 

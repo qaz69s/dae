@@ -29,6 +29,7 @@ import (
 	"github.com/daeuniverse/dae/common/subscription"
 	"github.com/daeuniverse/dae/component/daedns"
 	"github.com/daeuniverse/dae/component/outbound"
+	"github.com/daeuniverse/dae/component/routing"
 	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/control"
 	"github.com/sirupsen/logrus"
@@ -87,6 +88,7 @@ func buildControlPlaneRuntime(
 	dnsRoutingUnchanged bool,
 	isReloadBuild bool,
 	routingTrace bool,
+	ruleSets routing.RuleSetResolver,
 ) (*control.ControlPlane, error) {
 	return control.NewControlPlaneWithContextOptions(
 		ctx,
@@ -109,6 +111,7 @@ func buildControlPlaneRuntime(
 			SystemDNSResolver:     systemDNSResolver,
 			NodeDisplayTags:       nodeDisplayTags,
 			RoutingTraceEnabled:   routingTrace,
+			RuleSets:              ruleSets,
 		},
 	)
 }
@@ -268,16 +271,6 @@ func newControlPlaneWithMode(ctx context.Context, log *logrus.Logger, bpf any, d
 	directDialers := direct.NewDirectDialers(conf.Global.FallbackResolver)
 	systemDNSResolver := netutils.NewSystemDNSResolver(netip.MustParseAddrPort(conf.Global.FallbackResolver))
 	locationFinder := assets.NewLocationFinder(externGeoDataDirs)
-	daeDNSRouter, err := daedns.NewWithOption(log, &conf.Global, &conf.Dns, &daedns.NewOption{
-		LocationFinder: locationFinder,
-		DirectDialer:   directDialers.Symmetric,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if daeDNSRouter != nil {
-		defer func() { _ = daeDNSRouter.Close() }()
-	}
 
 	// Start timing the startup process
 	startTime := time.Now()
@@ -320,6 +313,27 @@ func newControlPlaneWithMode(ctx context.Context, log *logrus.Logger, bpf any, d
 			log.Warnf("Network still unreachable after %v (%d attempt(s)); resolving subscriptions anyway so local nodes keep working. Check the network, or set disable_waiting_network: true to skip this wait.", networkWaitTimeout, attempts)
 		}
 		log.Infof("Network check took %v (%d attempt(s))", time.Since(networkWaitStart), attempts)
+	}
+
+	// Rule providers are loaded once the network is up (a url provider may
+	// have to be downloaded) and before anything that compiles routing or DNS
+	// rules, which resolve ruleset references against them. A reload
+	// downloads through the running generation; the first start directly.
+	ruleSets, err := loadRuleProviders(ctx, log, conf, filepath.Dir(cfgFile))
+	if err != nil {
+		return nil, err
+	}
+
+	daeDNSRouter, err := daedns.NewWithOption(log, &conf.Global, &conf.Dns, &daedns.NewOption{
+		LocationFinder: locationFinder,
+		DirectDialer:   directDialers.Symmetric,
+		RuleSets:       ruleSets,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if daeDNSRouter != nil {
+		defer func() { _ = daeDNSRouter.Close() }()
 	}
 	if len(conf.Subscription) > 0 {
 		log.Infoln("Fetching subscriptions...")
@@ -503,6 +517,7 @@ func newControlPlaneWithMode(ctx context.Context, log *logrus.Logger, bpf any, d
 		dnsRoutingUnchanged,
 		isReloadBuild,
 		conf.Api.Enabled,
+		ruleSets,
 	)
 	if err != nil {
 		return nil, err

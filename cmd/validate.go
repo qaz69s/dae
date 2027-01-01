@@ -52,7 +52,7 @@ var (
 			// chain (component/dns), and a typo there used to exit 0 here while
 			// `dae run` refused to start. Same chain, no second copy of the
 			// checks - see dns.ValidateRouting.
-			if err := dns.ValidateRouting(log, &conf.Dns, []string{filepath.Dir(cfgFile)}); err != nil {
+			if err := validateDnsRouting(log, conf, []string{filepath.Dir(cfgFile)}); err != nil {
 				fmt.Println(err)
 				os.Exit(1)
 			}
@@ -76,6 +76,25 @@ func init() {
 	validateCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "config file")
 }
 
+// configDirOf returns the configuration directory the validate callers pass
+// as the first geodata directory.
+func configDirOf(dirs []string) string {
+	if len(dirs) > 0 {
+		return dirs[0]
+	}
+	return ""
+}
+
+// validateDnsRouting dry-runs the DNS routing with the configuration's rule
+// providers resolved offline (see validationRuleSets).
+func validateDnsRouting(log *logrus.Logger, conf *config.Config, externGeoDataDirs []string) error {
+	ruleSets, err := validationRuleSets(conf, configDirOf(externGeoDataDirs))
+	if err != nil {
+		return err
+	}
+	return dns.ValidateRoutingWithRuleSets(log, &conf.Dns, externGeoDataDirs, ruleSets)
+}
+
 // validateRoutingRules is the rules-only dry-run of the run-time build chain.
 // It reuses the same optimizer pipeline the control plane applies
 // (control/control_plane.go: alias resolution, geoip/geosite expansion,
@@ -91,9 +110,13 @@ func validateRoutingRules(log *logrus.Logger, conf *config.Config, externGeoData
 	if log == nil {
 		log = logrus.New()
 	}
+	ruleSets, err := validationRuleSets(conf, configDirOf(externGeoDataDirs))
+	if err != nil {
+		return err
+	}
 	program, err := routing.NewNormalizedProgram(conf.Routing.Rules, conf.Routing.Fallback,
 		&routing.AliasOptimizer{},
-		&routing.DatReaderOptimizer{Logger: log, LocationFinder: assets.NewLocationFinder(externGeoDataDirs)},
+		&routing.DatReaderOptimizer{Logger: log, LocationFinder: assets.NewLocationFinder(externGeoDataDirs), RuleSets: ruleSets},
 		&routing.MergeAndSortRulesOptimizer{},
 		&routing.DeduplicateParamsOptimizer{},
 	)

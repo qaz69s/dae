@@ -617,6 +617,11 @@ func dnsConfigEqual(oldConf *config.Config, newConf *config.Config) bool {
 	if oldConf == nil || newConf == nil {
 		return false
 	}
+	// Rule-provider content is not part of the fingerprint: DNS routing that
+	// references a rule provider is rebuilt on every reload.
+	if dnsRoutingUsesRuleSet(newConf.Dns) {
+		return false
+	}
 	return dnsConfigFingerprint(oldConf.Dns) == dnsConfigFingerprint(newConf.Dns)
 }
 

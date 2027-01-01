@@ -53,10 +53,18 @@ func nativeAPIConfig(conf *config.Config) nativeapi.Config {
 // carrying dae's socket mark, so the request never loops back into dae's own
 // datapath. Each upgrade sets its own deadline, so the client has none.
 func nativeAPIUpgradeHTTPClient(conf *config.Config, active func() *control.ControlPlane) func() *http.Client {
+	return selfDialHTTPClient(conf, conf.Api.UpgradeOutbound, active, "Native API upgrade")
+}
+
+// selfDialHTTPClient builds clients for dae's own downloads (UI and core
+// upgrades, rule providers). groupName forces an outbound group; empty
+// follows the routing rules for the host. A direct or block verdict, or no
+// running control plane, dials directly with dae's socket mark. purpose
+// prefixes the log lines.
+func selfDialHTTPClient(conf *config.Config, groupName string, active func() *control.ControlPlane, purpose string) func() *http.Client {
 	fallbackResolver := conf.Global.FallbackResolver
 	soMark := conf.Global.SoMarkFromDae
 	mptcp := conf.Global.Mptcp
-	groupName := conf.Api.UpgradeOutbound
 	return func() *http.Client {
 		dialers := direct.NewDirectDialers(fallbackResolver)
 		directClient := newHTTPClientForDialer(dialers.Symmetric, 0, soMark, mptcp)
@@ -76,11 +84,11 @@ func nativeAPIUpgradeHTTPClient(conf *config.Config, active func() *control.Cont
 						if err != nil {
 							return nil, err
 						}
-						logrus.WithFields(logrus.Fields{"addr": addr, "outbound": outboundName}).Debugln("Native API upgrade: dialing through proxy")
+						logrus.WithFields(logrus.Fields{"addr": addr, "outbound": outboundName}).Debugln(purpose + ": dialing through proxy")
 						return &netproxy.FakeNetConn{Conn: conn}, nil
 					}
 					if err != nil {
-						logrus.WithField("addr", addr).Warnln("Native API upgrade: routing failed, dialing directly:", err)
+						logrus.WithField("addr", addr).Warnln(purpose+": routing failed, dialing directly:", err)
 					}
 				}
 				return directDial(ctx, network, addr)

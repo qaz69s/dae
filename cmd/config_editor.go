@@ -24,7 +24,6 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/daeuniverse/dae/component/dns"
 	"github.com/daeuniverse/dae/component/nativeapi"
 	"github.com/daeuniverse/dae/config"
 	"github.com/daeuniverse/dae/pkg/config_parser"
@@ -420,7 +419,7 @@ func (e *configEditor) fullValidate(conf *config.Config) error {
 	if err := validateRoutingRules(e.log, conf, []string{e.baseDir}); err != nil {
 		return err
 	}
-	if err := dns.ValidateRouting(e.log, &conf.Dns, []string{e.baseDir}); err != nil {
+	if err := validateDnsRouting(e.log, conf, []string{e.baseDir}); err != nil {
 		return err
 	}
 	return validateFixedDomainTtl(conf)

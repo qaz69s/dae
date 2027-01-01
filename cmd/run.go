@@ -483,6 +483,20 @@ func (r *Runner) Run() (err error) {
 	w.reloadManager = reloadManager
 	w.runStateChanges = runStateChanges
 
+	// Rule providers download through the running generation from now on,
+	// and url providers are refreshed on their interval; a changed payload
+	// queues a normal reload.
+	setRuleProviderActivePlane(func() *control.ControlPlane {
+		if active := runtimeSupervisor.activeSnapshot(); active != nil {
+			return active.controlPlane
+		}
+		return nil
+	})
+	defer setRuleProviderActivePlane(nil)
+	refresherCtx, stopRefresher := context.WithCancel(context.Background())
+	defer stopRefresher()
+	go runRuleProviderRefresher(refresherCtx, log, queueRuleProviderReload(log, reloadManager))
+
 	var apiServer *nativeapi.Server
 	if conf.Api.Enabled {
 		logHub := newFrameHub(rtStatus.snapshot().InstanceID, "logs", nativeapi.LogMaxBufferedRecords, nativeapi.LogRetentionSeconds*time.Second, nativeapi.LogMaxClients)
