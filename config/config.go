@@ -202,6 +202,10 @@ type Api struct {
 	// CoreUpdateRepo is the GitHub owner/repo whose latest release
 	// /api/v1/core/upgrade installs. Empty disables online core upgrades.
 	CoreUpdateRepo string `mapstructure:"core_update_repo" default:"qaz69s/dae"`
+	// UpgradeOutbound names the outbound group UI and core upgrades download
+	// through. Empty follows the routing rules for the download host, the
+	// same as a LAN client; a direct verdict downloads directly.
+	UpgradeOutbound string `mapstructure:"upgrade_outbound"`
 	// ConfigWrite permits control callers to replace editable config sources
 	// over the native API. It requires a listener secret.
 	ConfigWrite bool `mapstructure:"config_write" default:"false"`

@@ -502,7 +502,14 @@ func (r *Runner) Run() (err error) {
 		}
 		operations := newNativeAPIOperations(reloadManager, runtimeSupervisor)
 		operations.events = provider
-		server, err := nativeapi.NewServer(nativeAPIConfig(conf), provider, log)
+		apiConfig := nativeAPIConfig(conf)
+		apiConfig.UpgradeHTTPClient = nativeAPIUpgradeHTTPClient(conf, func() *control.ControlPlane {
+			if active := runtimeSupervisor.activeSnapshot(); active != nil {
+				return active.controlPlane
+			}
+			return nil
+		})
+		server, err := nativeapi.NewServer(apiConfig, provider, log)
 		if err != nil {
 			_ = listener.Close()
 			cancel()

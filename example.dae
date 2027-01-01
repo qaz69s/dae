@@ -504,6 +504,11 @@ api {
     # --version smoke test, then dae exits so its service manager restarts it. Empty disables it.
     #core_update_repo: 'qaz69s/dae'
 
+    # Outbound group UI and core upgrades download through. Empty follows the routing rules for
+    # the download host (github.com and its asset hosts), the same as a LAN client would; a
+    # direct verdict downloads directly.
+    #upgrade_outbound: 'proxy'
+
     ##### Configuration writes.
 
     # Allow control callers to replace editable configuration sources over the API.

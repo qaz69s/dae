@@ -35,6 +35,7 @@ api {
 | `ui` | empty | Absolute directory holding a built frontend. Served at `/ui/` without credentials; other non-`/api` paths redirect there. Empty disables UI hosting. |
 | `ui_update_url` | `https://github.com/qaz69s/zashboard/releases/latest/download/dist-no-fonts.zip` | Zip archive `POST /api/v1/ui/upgrade` installs into `ui` (see below). Empty disables online UI upgrades. |
 | `core_update_repo` | `qaz69s/dae` | GitHub `owner/repo` whose latest release `GET`/`POST /api/v1/core/upgrade` checks and installs (see below). Empty disables online core upgrades. |
+| `upgrade_outbound` | empty | Outbound group UI and core upgrades download through. Empty follows the routing rules for the download host, the same as a LAN client; a `direct` verdict downloads directly. |
 | `config_write` | `false` | Allow API callers to replace configuration sources. Requires a non-empty `secret` and the directory layout below. |
 | `disable_connection_bytes` | `false` | Stop reporting cumulative bytes per connection (`upload_bytes` / `download_bytes`). See the traffic accounting note below. |
 | `direct_stats` | `false` | Attach a read-only eBPF observer to the WAN/LAN interfaces dae binds and count traffic routed directly. Ignored unless `enabled` is true. Uses TCX when available and classic TC filters otherwise; see the traffic accounting note below. |

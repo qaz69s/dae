@@ -8,6 +8,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/daeuniverse/dae/component/nativeapi"
 	"github.com/daeuniverse/dae/config"
+	"github.com/daeuniverse/dae/control"
+	"github.com/daeuniverse/outbound/netproxy"
 	"github.com/daeuniverse/outbound/protocol/direct"
 	"github.com/sirupsen/logrus"
 )
@@ -33,7 +36,7 @@ func nativeAPIConfig(conf *config.Config) nativeapi.Config {
 		UI:                     conf.Api.UI,
 		UIUpdateURL:            conf.Api.UIUpdateURL,
 		CoreUpdateRepo:         conf.Api.CoreUpdateRepo,
-		UpgradeHTTPClient:      nativeAPIUpgradeHTTPClient(conf),
+		UpgradeHTTPClient:      nativeAPIUpgradeHTTPClient(conf, nil),
 		EngineName:             nativeapi.EngineName,
 		EngineVersion:          config.Version,
 		BuildRevision:          build.Revision,
@@ -42,18 +45,48 @@ func nativeAPIConfig(conf *config.Config) nativeapi.Config {
 	}
 }
 
-// nativeAPIUpgradeHTTPClient downloads UI and core upgrades the way subscriptions are
-// fetched: through a direct dialer carrying dae's socket mark, so the request
-// never loops back into dae's own datapath. Each upgrade sets its own
-// deadline, so the client has none.
-func nativeAPIUpgradeHTTPClient(conf *config.Config) func() *http.Client {
+// nativeAPIUpgradeHTTPClient downloads UI and core upgrades through the proxy:
+// each connection goes out through the outbound group api.upgrade_outbound
+// names, or, when that is empty, the group dae's routing rules pick for the
+// host, the same one a LAN client reaching it would use. A direct or block
+// verdict, or no running control plane, falls back to a direct dialer
+// carrying dae's socket mark, so the request never loops back into dae's own
+// datapath. Each upgrade sets its own deadline, so the client has none.
+func nativeAPIUpgradeHTTPClient(conf *config.Config, active func() *control.ControlPlane) func() *http.Client {
 	fallbackResolver := conf.Global.FallbackResolver
 	soMark := conf.Global.SoMarkFromDae
 	mptcp := conf.Global.Mptcp
+	groupName := conf.Api.UpgradeOutbound
 	return func() *http.Client {
 		dialers := direct.NewDirectDialers(fallbackResolver)
-		client := newHTTPClientForDialer(dialers.Symmetric, 0, soMark, mptcp)
-		return &client
+		directClient := newHTTPClientForDialer(dialers.Symmetric, 0, soMark, mptcp)
+		directDial := directClient.Transport.(*http.Transport).DialContext
+		transport := &http.Transport{
+			Proxy:               nil,
+			ForceAttemptHTTP2:   true,
+			TLSHandshakeTimeout: 30 * time.Second,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				var cp *control.ControlPlane
+				if active != nil {
+					cp = active()
+				}
+				if cp != nil {
+					conn, outboundName, ok, err := cp.SelfDial(ctx, groupName, addr)
+					if ok || (err != nil && groupName != "") {
+						if err != nil {
+							return nil, err
+						}
+						logrus.WithFields(logrus.Fields{"addr": addr, "outbound": outboundName}).Debugln("Native API upgrade: dialing through proxy")
+						return &netproxy.FakeNetConn{Conn: conn}, nil
+					}
+					if err != nil {
+						logrus.WithField("addr", addr).Warnln("Native API upgrade: routing failed, dialing directly:", err)
+					}
+				}
+				return directDial(ctx, network, addr)
+			},
+		}
+		return &http.Client{Transport: transport}
 	}
 }
 
