@@ -174,11 +174,30 @@ type Routing struct {
 	Fallback FunctionOrString             `mapstructure:"fallback" default:"direct"`
 }
 
+// RuleProvider is one named entry of the rule_provider section: a mihomo
+// rule-set loaded from a URL (cached next to the configuration) or a local
+// file, referenced from routing as ruleset(<name>) or domain(ruleset:<name>).
+type RuleProvider struct {
+	Name string `mapstructure:"_"`
+
+	Url  string `mapstructure:"url" omitempty:""`
+	Path string `mapstructure:"path" omitempty:""`
+	// Behavior is domain, ipcidr or classical.
+	Behavior string `mapstructure:"behavior" required:""`
+	// Format is mrs, yaml or text. Empty infers it from the url or path
+	// extension (.mrs, .yaml/.yml, anything else text).
+	Format string `mapstructure:"format" omitempty:""`
+	// Interval is the refresh interval of a url provider: plain seconds
+	// (86400) or a duration (24h). 0 disables periodic refresh.
+	Interval string `mapstructure:"interval" default:"86400"`
+}
+
 type Config struct {
 	Global       Global          `mapstructure:"global" required:"" desc:"GlobalDesc"`
 	Subscription []KeyableString `mapstructure:"subscription"`
 	Node         []KeyableString `mapstructure:"node"`
 	Group        []Group         `mapstructure:"group" desc:"GroupDesc"`
+	RuleProvider []RuleProvider  `mapstructure:"rule_provider" desc:"RuleProviderDesc"`
 	Routing      Routing         `mapstructure:"routing" required:""`
 	Dns          Dns             `mapstructure:"dns" desc:"DnsDesc"`
 	Api          Api             `mapstructure:"api" desc:"ApiDesc"`

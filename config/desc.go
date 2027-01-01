@@ -8,11 +8,12 @@ package config
 type Desc map[string]string
 
 var SectionSummaryDesc = Desc{
-	"subscription": "Subscriptions defined here will be resolved as nodes and merged as a part of the global node pool.\nSupport to give the subscription a tag, and filter nodes from a given subscription in the group section.",
-	"node":         "Nodes defined here will be merged as a part of the global node pool.",
-	"dns":          "See more at https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md.",
-	"group":        "Node group. Groups defined here can be used as outbounds in section \"routing\".",
-	"api":          "Native HTTP control-plane API listener. Disabled by default. A non-loopback listener requires secret (Bearer token); secretless anonymous access is only allowed on loopback with allow_anonymous_loopback enabled.",
+	"subscription":  "Subscriptions defined here will be resolved as nodes and merged as a part of the global node pool.\nSupport to give the subscription a tag, and filter nodes from a given subscription in the group section.",
+	"node":          "Nodes defined here will be merged as a part of the global node pool.",
+	"dns":           "See more at https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/dns.md.",
+	"group":         "Node group. Groups defined here can be used as outbounds in section \"routing\".",
+	"rule_provider": "mihomo rule-sets (rule-providers). Each named entry loads a rule-set from url (downloaded through the routing path of the url's host, cached in <config dir>/rules/<name>.<format>) or from a local path. Use it in routing as ruleset(<name>), domain(ruleset:<name>), dip(ruleset:<name>) or sip(ruleset:<name>), and in dns routing as qname(ruleset:<name>). See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/rule-provider.md.",
+	"api":           "Native HTTP control-plane API listener. Disabled by default. A non-loopback listener requires secret (Bearer token); secretless anonymous access is only allowed on loopback with allow_anonymous_loopback enabled.",
 	"routing": `Traffic follows this routing. See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/routing.md for full examples.
 Notice: domain traffic split will fail if DNS traffic is not taken over by dae.
 Built-in outbound: direct, must_direct, block.
@@ -26,14 +27,16 @@ dport: Match dest port. Range like 8000-9000 is also supported.
 ipversion: Match IP version. Available values: 4, 6.
 l4proto: Match level 4 protocol. Available values: tcp, udp.
 pname: Match process name. It only works on WAN mode and for localhost programs.
-mac: Match source MAC address. It works on LAN mode.`,
+mac: Match source MAC address. It works on LAN mode.
+ruleset: Match a rule_provider by name, expanded by its behavior (domain -> domain(), ipcidr -> dip(), classical -> one rule per entry type). domain(ruleset:<name>), dip(ruleset:<name>) and sip(ruleset:<name>) take only the matching entries.`,
 }
 
 var SectionDescription = map[string]Desc{
-	"GlobalDesc": GlobalDesc,
-	"DnsDesc":    DnsDesc,
-	"GroupDesc":  GroupDesc,
-	"ApiDesc":    ApiDesc,
+	"GlobalDesc":       GlobalDesc,
+	"DnsDesc":          DnsDesc,
+	"GroupDesc":        GroupDesc,
+	"RuleProviderDesc": RuleProviderDesc,
+	"ApiDesc":          ApiDesc,
 }
 
 var ApiDesc = Desc{
@@ -96,6 +99,14 @@ Internal selectors only affect dae's own requests, must point to names defined i
 	"response": `DNS responses will follow this routing.
 Built-in outbound: accept, reject.
 Available functions: qname, qtype, ip, upstream`,
+}
+
+var RuleProviderDesc = Desc{
+	"url":      "HTTP(S) URL of the rule-set. It is downloaded through the outbound dae's routing picks for the url's host (direct before the first control plane is up), limited to 32 MiB, and cached in <config dir>/rules/<name>.<format>. A failed download falls back to the cache; a provider with neither is a configuration error. Mutually exclusive with path.",
+	"path":     "Local rule-set file. Relative paths are resolved against the configuration directory. Mutually exclusive with url.",
+	"behavior": "Rule-set behavior: domain, ipcidr or classical.\ndomain: mihomo domain patterns (example.com exact, +.example.com domain and subdomains, .example.com subdomains only, * one label).\nipcidr: IP addresses and CIDRs.\nclassical: mihomo rule lines without a target (DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, DOMAIN-REGEX, DOMAIN-WILDCARD, GEOSITE, GEOIP, IP-CIDR, IP-CIDR6, SRC-IP-CIDR, DST-PORT, SRC-PORT, PROCESS-NAME, NETWORK, DSCP). Other types are skipped with one warning per provider.",
+	"format":   "Payload format: mrs (mihomo binary, domain and ipcidr only), yaml (payload: list) or text (one entry per line, # comments). Empty infers it from the extension: .mrs, .yaml/.yml, otherwise text.",
+	"interval": "Refresh interval of a url provider, in seconds (86400) or as a duration (24h). Default 86400. When the downloaded content changes, dae reloads itself. 0 disables periodic refresh: the cache is used as long as it exists.",
 }
 
 var GroupDesc = Desc{

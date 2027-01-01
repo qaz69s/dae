@@ -34,6 +34,10 @@ func (c *Config) Marshal(indentSpace int) (b []byte, err error) {
 		if k == "api" && !c.Api.Enabled {
 			continue
 		}
+		// Same for an empty rule_provider section.
+		if k == "rule_provider" && len(c.RuleProvider) == 0 {
+			continue
+		}
 		if err = m.MarshalSection(k, v.Field(i), 0); err != nil {
 			return nil, err
 		}

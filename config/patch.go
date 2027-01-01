@@ -25,6 +25,7 @@ var patches = []patch{
 	patchEmptyDns,
 	patchMustOutbound,
 	patchGroupDialerProxy,
+	patchRuleProviders,
 }
 
 func patchBootstrapResolver(params *Config) error {
