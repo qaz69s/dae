@@ -321,6 +321,7 @@ func (o *DatReaderOptimizer) loadGeoIp(filename string, code string) (params []*
 }
 
 func (o *DatReaderOptimizer) Optimize(rules []*config_parser.RoutingRule) ([]*config_parser.RoutingRule, error) {
+	rules = o.dropPendingRuleSetRules(rules)
 	rules, err := o.expandRuleSetFunctions(rules)
 	if err != nil {
 		return nil, err

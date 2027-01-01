@@ -159,3 +159,49 @@ func TestRuleSetRulesWithoutReferencesAreUntouched(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPendingRuleSetRulesAreDropped(t *testing.T) {
+	set := testRuleSets(t)
+	set["late"] = nil // configured url provider, not downloaded yet
+	body := `
+domain(ruleset:cn) -> direct
+domain(ruleset:late) -> proxy
+ruleset(late) -> proxy
+!ruleset(late) && l4proto(tcp) -> direct
+dip(ruleset:tg) && domain(ruleset:late) -> proxy
+domain(ruleset:cn, ruleset:late) -> direct
+dport(443) -> proxy
+`
+	counts := PendingRuleSetRefs(parseRoutingRules(t, body), set.RuleSetPending)
+	if counts["late"] != 5 || len(counts) != 1 {
+		t.Fatalf("counts = %v", counts)
+	}
+	rules, err := optimizeWithRuleSets(t, set, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := renderRules(rules)
+	want := "domain(suffix: cn.example, full: exact.example) -> direct\nport(443) -> proxy"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Every rule referencing it: only the fallback remains, which is valid.
+	prog, err := NewNormalizedProgram(parseRoutingRules(t, "domain(ruleset:late) -> proxy"), "direct",
+		&DatReaderOptimizer{Logger: logrus.New(), RuleSets: set})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(prog.Rules); n != 0 {
+		t.Fatalf("rules = %d, want 0", n)
+	}
+
+	// An undefined name is still an error, and so is a loaded set with no
+	// entries for the function.
+	if _, err := optimizeWithRuleSets(t, set, "domain(ruleset:nope) -> direct"); err == nil {
+		t.Fatal("undefined rule-set accepted")
+	}
+	if _, err := optimizeWithRuleSets(t, set, "dip(ruleset:doms) -> direct"); err == nil {
+		t.Fatal("empty function accepted")
+	}
+}

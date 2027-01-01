@@ -71,8 +71,12 @@ type Set map[string]*RuleSet
 
 // LookupRuleSet returns the named rule set.
 func (s Set) LookupRuleSet(name string) (*RuleSet, error) {
-	if rs, ok := s[name]; ok && rs != nil {
+	rs, ok := s[name]
+	if ok && rs != nil {
 		return rs, nil
+	}
+	if ok {
+		return nil, fmt.Errorf("rule-set %q has not been downloaded yet", name)
 	}
 	if len(s) == 0 {
 		return nil, fmt.Errorf("rule-set %q is not defined: no rule_provider is configured", name)
@@ -83,6 +87,14 @@ func (s Set) LookupRuleSet(name string) (*RuleSet, error) {
 	}
 	sort.Strings(names)
 	return nil, fmt.Errorf("rule-set %q is not defined in rule_provider (defined: %s)", name, strings.Join(names, ", "))
+}
+
+// RuleSetPending reports whether name is a configured url provider that has
+// not been downloaded yet. Rules referencing it are left out of the
+// generation until it is fetched.
+func (s Set) RuleSetPending(name string) bool {
+	rs, ok := s[name]
+	return ok && rs == nil
 }
 
 // Loader loads rule providers from local files, the download cache and the
@@ -116,29 +128,41 @@ func (l *Loader) now() time.Time {
 	return time.Now()
 }
 
-// LoadAll loads every provider. The first hard failure is returned with the
-// provider name in it.
-func (l *Loader) LoadAll(ctx context.Context, providers []Provider) (Set, error) {
-	set := make(Set, len(providers))
+// ErrNotDownloaded marks a url provider that has no usable cache yet.
+var ErrNotDownloaded = errors.New("not downloaded yet")
+
+// LoadAll loads every provider from local files and the download cache. It
+// never touches the network: a url provider without a usable cache is left
+// out of the configuration for now, as a nil entry of the returned set (see
+// Set.RuleSetPending), and is listed in pending so the caller can download it
+// through the running control plane. The first hard failure (a path provider
+// that cannot be read or parsed) is returned with the provider name in it.
+func (l *Loader) LoadAll(providers []Provider) (set Set, pending []Provider, err error) {
+	set = make(Set, len(providers))
 	for i := range providers {
 		p := &providers[i]
-		rs, err := l.Load(ctx, p)
+		rs, err := l.Load(p)
+		if errors.Is(err, ErrNotDownloaded) {
+			set[p.Name] = nil
+			pending = append(pending, *p)
+			continue
+		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		set[p.Name] = rs
 	}
-	return set, nil
+	return set, pending, nil
 }
 
-// Load loads one provider.
+// Load loads one provider without downloading.
 //
-// A path provider is read from disk. A URL provider uses its cache while the
-// cache is younger than the interval (or whenever interval is 0); otherwise
-// it downloads, and on a failed download it falls back to the cache. A URL
-// provider with neither a download nor a cache is an error.
-func (l *Loader) Load(ctx context.Context, p *Provider) (*RuleSet, error) {
-	rs, err := l.load(ctx, p)
+// A path provider is read from disk; a missing or invalid file is an error.
+// A url provider is read from its cache whatever the cache's age (the
+// refresher renews a stale cache through the proxy); without a usable cache
+// Load returns an error wrapping ErrNotDownloaded.
+func (l *Loader) Load(p *Provider) (*RuleSet, error) {
+	rs, err := l.load(p)
 	if err != nil {
 		return nil, fmt.Errorf("rule_provider %q: %w", p.Name, err)
 	}
@@ -149,7 +173,7 @@ func (l *Loader) Load(ctx context.Context, p *Provider) (*RuleSet, error) {
 	return rs, nil
 }
 
-func (l *Loader) load(ctx context.Context, p *Provider) (*RuleSet, error) {
+func (l *Loader) load(p *Provider) (*RuleSet, error) {
 	if p.URL == "" {
 		path := LocalPath(l.ConfigDir, p)
 		data, err := readFileLimited(path, l.maxSize())
@@ -158,33 +182,33 @@ func (l *Loader) load(ctx context.Context, p *Provider) (*RuleSet, error) {
 		}
 		return Parse(p.Name, data, p.Behavior, p.Format)
 	}
-
 	cachePath := CachePath(l.ConfigDir, p)
-	cached, cacheErr := readFileLimited(cachePath, l.maxSize())
-	var cachedSet *RuleSet
-	if cacheErr == nil {
-		var parseErr error
-		cachedSet, parseErr = Parse(p.Name, cached, p.Behavior, p.Format)
-		if parseErr != nil {
-			l.log().Warnf("rule_provider %q: ignoring unreadable cache %s: %v", p.Name, cachePath, parseErr)
-			cachedSet = nil
-		} else if p.Interval <= 0 || !l.cacheStale(cachePath, p.Interval) {
-			return cachedSet, nil
+	cached, err := readFileLimited(cachePath, l.maxSize())
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			l.log().Warnf("rule_provider %q: cannot read cache %s: %v", p.Name, cachePath, err)
 		}
+		return nil, fmt.Errorf("%w: no cache at %s", ErrNotDownloaded, cachePath)
 	}
+	rs, err := Parse(p.Name, cached, p.Behavior, p.Format)
+	if err != nil {
+		l.log().Warnf("rule_provider %q: ignoring unreadable cache %s: %v", p.Name, cachePath, err)
+		return nil, fmt.Errorf("%w: unreadable cache at %s", ErrNotDownloaded, cachePath)
+	}
+	return rs, nil
+}
 
-	data, rs, err := l.Fetch(ctx, p)
-	if err == nil {
-		if writeErr := WriteCache(cachePath, data); writeErr != nil {
-			l.log().Warnf("rule_provider %q: cannot write cache %s: %v", p.Name, cachePath, writeErr)
-		}
-		return rs, nil
+// Download fetches a url provider and writes its cache. The cache is only
+// written when the payload parses.
+func (l *Loader) Download(ctx context.Context, p *Provider) error {
+	data, _, err := l.Fetch(ctx, p)
+	if err != nil {
+		return fmt.Errorf("download %s: %w", redactURL(p.URL), err)
 	}
-	if cachedSet != nil {
-		l.log().Warnf("rule_provider %q: download failed, using cached copy %s: %v", p.Name, cachePath, err)
-		return cachedSet, nil
+	if err := WriteCache(CachePath(l.ConfigDir, p), data); err != nil {
+		return fmt.Errorf("write cache: %w", err)
 	}
-	return nil, fmt.Errorf("download %s failed and no usable cache at %s: %w", redactURL(p.URL), cachePath, err)
+	return nil
 }
 
 func (l *Loader) maxSize() int64 {

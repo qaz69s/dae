@@ -309,3 +309,100 @@ func (o *DatReaderOptimizer) expandRuleSetFunction(f *config_parser.Function) ([
 	}
 	return out, nil
 }
+
+// PendingRuleSetResolver is implemented by a RuleSetResolver that knows url
+// providers which are configured but not downloaded yet (ruleset.Set).
+type PendingRuleSetResolver interface {
+	RuleSetPending(name string) bool
+}
+
+// RuleSetRefs returns the rule-provider names a rule references, through
+// "ruleset:<name>" params or ruleset(<name>) functions, negated or not, in
+// order of first appearance.
+func RuleSetRefs(rule *config_parser.RoutingRule) []string {
+	if rule == nil {
+		return nil
+	}
+	var names []string
+	seen := make(map[string]struct{})
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	for _, f := range rule.AndFunctions {
+		if f == nil {
+			continue
+		}
+		for _, p := range f.Params {
+			switch {
+			case f.Name == RuleSetFunction && p.Key == "":
+				add(p.Val)
+			case p.Key == RuleSetParamKey:
+				add(p.Val)
+			}
+		}
+	}
+	return names
+}
+
+// PendingRuleSetRefs counts, per pending provider, the rules that reference
+// it. A rule referencing two pending providers counts for both.
+func PendingRuleSetRefs(rules []*config_parser.RoutingRule, pending func(name string) bool) map[string]int {
+	counts := make(map[string]int)
+	for _, rule := range rules {
+		for _, name := range RuleSetRefs(rule) {
+			if pending(name) {
+				counts[name]++
+			}
+		}
+	}
+	return counts
+}
+
+// dropPendingRuleSetRules removes every rule that references a provider
+// which has not been downloaded yet. The whole rule goes, whatever else it
+// matches and whether the reference is negated: a rule is an AND of its
+// functions, and dae cannot tell which outcome the user wants from a rule
+// whose set is unknown, so the rule is simply absent until the provider is
+// fetched and the configuration reloaded. The fallback always remains, so
+// the result is a valid routing (possibly fallback only).
+func (o *DatReaderOptimizer) dropPendingRuleSetRules(rules []*config_parser.RoutingRule) []*config_parser.RoutingRule {
+	checker, ok := o.RuleSets.(PendingRuleSetResolver)
+	if !ok {
+		return rules
+	}
+	var out []*config_parser.RoutingRule
+	for i, rule := range rules {
+		drop := false
+		for _, name := range RuleSetRefs(rule) {
+			if checker.RuleSetPending(name) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			if out != nil {
+				out = append(out, rule)
+			}
+			continue
+		}
+		if out == nil {
+			out = make([]*config_parser.RoutingRule, 0, len(rules)-1)
+			out = append(out, rules[:i]...)
+		}
+		if o.Logger != nil {
+			o.Logger.Debugf("Skipping rule %v: its rule provider is not downloaded yet", rule.String(true, false, false))
+		}
+	}
+	if out == nil {
+		return rules
+	}
+	return out
+}
