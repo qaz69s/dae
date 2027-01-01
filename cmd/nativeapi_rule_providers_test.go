@@ -33,7 +33,7 @@ func TestRuleSetRefsOf(t *testing.T) {
 		{expr: "domain(ruleset: pending)", names: []string{"pending"}, size: 0},
 	}
 	for _, c := range cases {
-		names, size := ruleSetRefsOf(c.expr, set)
+		names, size := ruleSetRefsOf(c.expr, summariseRuleSets(set))
 		if c.none {
 			if names != nil || size != nil {
 				t.Fatalf("%s: want no refs, got %v %v", c.expr, names, size)

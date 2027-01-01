@@ -62,6 +62,35 @@ func setRuleProviderAPIReload(reload func()) {
 // with them only costs one extra download.
 var ruleProviderRefreshMu sync.Mutex
 
+// ruleSetStats is the part of a loaded rule set the API reports.
+type ruleSetStats struct {
+	total   int
+	skipped int
+	digest  string
+	byFunc  map[string]int
+}
+
+func statsOf(rs *ruleset.RuleSet) ruleSetStats {
+	st := ruleSetStats{total: rs.Len(), digest: rs.Digest, byFunc: map[string]int{}}
+	for _, n := range rs.Skipped {
+		st.skipped += n
+	}
+	for _, rule := range rs.Rules {
+		st.byFunc[rule.Func]++
+	}
+	return st
+}
+
+func summariseRuleSets(set ruleset.Set) map[string]ruleSetStats {
+	stats := make(map[string]ruleSetStats, len(set))
+	for name, rs := range set {
+		if rs != nil {
+			stats[name] = statsOf(rs)
+		}
+	}
+	return stats
+}
+
 func ruleProviderFileTime(path string) *string {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -71,7 +100,7 @@ func ruleProviderFileTime(path string) *string {
 	return &formatted
 }
 
-func projectRuleProvider(configDir string, p *ruleset.Provider, rs *ruleset.RuleSet, pending bool) nativeapi.RuleProvider {
+func projectRuleProvider(configDir string, p *ruleset.Provider, st *ruleSetStats, pending bool) nativeapi.RuleProvider {
 	out := nativeapi.RuleProvider{
 		Name:            p.Name,
 		Behavior:        string(p.Behavior),
@@ -90,15 +119,11 @@ func projectRuleProvider(configDir string, p *ruleset.Provider, rs *ruleset.Rule
 		out.Path = &path
 		out.UpdatedAt = ruleProviderFileTime(ruleset.LocalPath(configDir, p))
 	}
-	if pending || rs == nil {
+	if pending || st == nil {
 		out.Status = "pending"
 	} else {
-		out.RuleCount = uint64(rs.Len())
-		skipped := 0
-		for _, n := range rs.Skipped {
-			skipped += n
-		}
-		out.SkippedCount = uint64(skipped)
+		out.RuleCount = uint64(st.total)
+		out.SkippedCount = uint64(st.skipped)
 	}
 	if err := lastRuleProviderError(p.Name); err != nil {
 		out.LastError = &nativeapi.SafeError{Code: "download_failed", Message: err.Error()}
@@ -127,7 +152,11 @@ func (p *nativeAPIProvider) ListRuleProviders(ctx context.Context) (nativeapi.Ru
 	}
 	for i := range state.providers {
 		pr := &state.providers[i]
-		list.Providers = append(list.Providers, projectRuleProvider(configDir, pr, state.set[pr.Name], pending[pr.Name]))
+		var st *ruleSetStats
+		if v, ok := state.stats[pr.Name]; ok {
+			st = &v
+		}
+		list.Providers = append(list.Providers, projectRuleProvider(configDir, pr, st, pending[pr.Name]))
 	}
 	return list, nil
 }
@@ -164,10 +193,13 @@ func (p *nativeAPIProvider) RefreshRuleProvider(ctx context.Context, name string
 		if err != nil {
 			return nativeapi.RuleProvider{}, &nativeapi.APIError{Status: http.StatusConflict, Code: "state_conflict", Message: err.Error()}
 		}
-		if reload := ruleProviderAPIReload.Load(); reload != nil && state.set[name] != nil && rs.Digest != state.set[name].Digest {
-			(*reload)()
+		st := statsOf(rs)
+		if old, ok := state.stats[name]; ok && old.digest != st.digest {
+			if reload := ruleProviderAPIReload.Load(); reload != nil {
+				(*reload)()
+			}
 		}
-		return projectRuleProvider(configDir, provider, rs, false), nil
+		return projectRuleProvider(configDir, provider, &st, false), nil
 	}
 	if !ruleProviderProxyReady() {
 		return nativeapi.RuleProvider{}, &nativeapi.APIError{Status: http.StatusServiceUnavailable, Code: "temporarily_unavailable", Message: "no running generation to download through", RetryAfterSeconds: 5}
@@ -195,7 +227,8 @@ func (p *nativeAPIProvider) RefreshRuleProvider(ctx context.Context, name string
 			(*reload)()
 		}
 	}
-	return projectRuleProvider(configDir, provider, rs, false), nil
+	st := statsOf(rs)
+	return projectRuleProvider(configDir, provider, &st, false), nil
 }
 
 // ruleSetCallPattern matches one function call of a routing expression.
@@ -221,7 +254,7 @@ func ruleSetEntryFunc(function string) string {
 
 // ruleSetRefsOf returns the providers an expression references and how many
 // of their entries it matches, from the set of the generation built last.
-func ruleSetRefsOf(expression string, set ruleset.Set) ([]string, *uint64) {
+func ruleSetRefsOf(expression string, stats map[string]ruleSetStats) ([]string, *uint64) {
 	if !strings.Contains(expression, "ruleset") {
 		return nil, nil
 	}
@@ -243,23 +276,14 @@ func ruleSetRefsOf(expression string, set ruleset.Set) ([]string, *uint64) {
 				if name == "" {
 					continue
 				}
-				add(name, set[name].Len())
+				add(name, stats[name].total)
 			}
 			continue
 		}
 		entryFunc := ruleSetEntryFunc(function)
 		for _, m := range ruleSetParamPattern.FindAllStringSubmatch(params, -1) {
 			name := m[1]
-			rs := set[name]
-			count := 0
-			if rs != nil {
-				for _, rule := range rs.Rules {
-					if rule.Func == entryFunc {
-						count++
-					}
-				}
-			}
-			add(name, count)
+			add(name, stats[name].byFunc[entryFunc])
 		}
 	}
 	if len(names) == 0 {
@@ -273,13 +297,13 @@ func ruleSetRefsOf(expression string, set ruleset.Set) ([]string, *uint64) {
 // rule providers.
 func annotateRuleSetSizes(rules []nativeapi.RoutingRule) {
 	state := currentRuleProviders.Load()
-	if state == nil || len(state.set) == 0 {
+	if state == nil || len(state.stats) == 0 {
 		return
 	}
 	for i := range rules {
 		if rules[i].Kind != "rule" {
 			continue
 		}
-		rules[i].RuleSets, rules[i].Size = ruleSetRefsOf(rules[i].Expression, state.set)
+		rules[i].RuleSets, rules[i].Size = ruleSetRefsOf(rules[i].Expression, state.stats)
 	}
 }

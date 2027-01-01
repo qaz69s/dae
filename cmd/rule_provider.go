@@ -53,9 +53,10 @@ type ruleProviderState struct {
 	providers []ruleset.Provider
 	pending   []ruleset.Provider
 	loader    *ruleset.Loader
-	// set is what the generation loaded, by provider name; a pending
-	// provider has a nil entry.
-	set ruleset.Set
+	// stats summarises what the generation loaded, by provider name, for
+	// the API. Only counts are kept so the parsed entries can be freed once
+	// the routing matchers are built; a pending provider has no entry.
+	stats map[string]ruleSetStats
 }
 
 var currentRuleProviders atomic.Pointer[ruleProviderState]
@@ -100,7 +101,7 @@ func loadRuleProviders(log *logrus.Logger, conf *config.Config, configDir string
 	if err != nil {
 		return nil, err
 	}
-	currentRuleProviders.Store(&ruleProviderState{providers: providers, pending: pending, loader: loader, set: set})
+	currentRuleProviders.Store(&ruleProviderState{providers: providers, pending: pending, loader: loader, stats: summariseRuleSets(set)})
 	if len(pending) > 0 {
 		counts := pendingRuleProviderRefs(conf, set)
 		for _, p := range pending {
