@@ -483,8 +483,8 @@ func (r *Runner) Run() (err error) {
 	w.reloadManager = reloadManager
 	w.runStateChanges = runStateChanges
 
-	// Rule providers download through the running generation from now on,
-	// and url providers are refreshed on their interval; a changed payload
+	// Rule providers download through the running generation from now on:
+	// missing url providers at once, the others on their interval. Either
 	// queues a normal reload.
 	setRuleProviderActivePlane(func() *control.ControlPlane {
 		if active := runtimeSupervisor.activeSnapshot(); active != nil {
@@ -495,7 +495,10 @@ func (r *Runner) Run() (err error) {
 	defer setRuleProviderActivePlane(nil)
 	refresherCtx, stopRefresher := context.WithCancel(context.Background())
 	defer stopRefresher()
-	go runRuleProviderRefresher(refresherCtx, log, queueRuleProviderReload(log, reloadManager))
+	go runRuleProviderRefresher(refresherCtx, log, queueRuleProviderReload(log, reloadManager, "Rule provider content changed"))
+	// Url providers the first generation started without (no cache yet) are
+	// downloaded right away through it, then reloaded in.
+	go runRuleProviderFetcher(refresherCtx, log, queueRuleProviderReload(log, reloadManager, "Rule providers downloaded"))
 
 	var apiServer *nativeapi.Server
 	if conf.Api.Enabled {

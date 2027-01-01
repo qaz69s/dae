@@ -315,11 +315,11 @@ func newControlPlaneWithMode(ctx context.Context, log *logrus.Logger, bpf any, d
 		log.Infof("Network check took %v (%d attempt(s))", time.Since(networkWaitStart), attempts)
 	}
 
-	// Rule providers are loaded once the network is up (a url provider may
-	// have to be downloaded) and before anything that compiles routing or DNS
-	// rules, which resolve ruleset references against them. A reload
-	// downloads through the running generation; the first start directly.
-	ruleSets, err := loadRuleProviders(ctx, log, conf, filepath.Dir(cfgFile))
+	// Rule providers are loaded before anything that compiles routing or DNS
+	// rules, which resolve ruleset references against them. Nothing is
+	// downloaded here: a url provider without a cache is skipped for this
+	// generation and fetched through the control plane once it runs.
+	ruleSets, err := loadRuleProviders(log, conf, filepath.Dir(cfgFile))
 	if err != nil {
 		return nil, err
 	}
