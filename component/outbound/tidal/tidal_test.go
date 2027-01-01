@@ -35,22 +35,22 @@ func startServer(t *testing.T) (addr, pin string) {
 	if err := srv.Listen(); err != nil {
 		t.Fatal(err)
 	}
-	go srv.Serve()
-	t.Cleanup(func() { srv.Close() })
+	go func() { _ = srv.Serve() }()
+	t.Cleanup(func() { _ = srv.Close() })
 	leaf := cert.Certificate[0]
 	return srv.Addr().String(), tunnel.CertPin(leaf)
 }
 
 func echoTCP(t *testing.T) string {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go func() { io.Copy(c, c); c.Close() }()
+			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
 		}
 	}()
 	return ln.Addr().String()
@@ -58,7 +58,7 @@ func echoTCP(t *testing.T) string {
 
 func echoUDP(t *testing.T) string {
 	pc, _ := net.ListenPacket("udp", "127.0.0.1:0")
-	t.Cleanup(func() { pc.Close() })
+	t.Cleanup(func() { _ = pc.Close() })
 	go func() {
 		b := make([]byte, 65535)
 		for {
@@ -66,7 +66,7 @@ func echoUDP(t *testing.T) string {
 			if err != nil {
 				return
 			}
-			pc.WriteTo(b[:n], a)
+			_, _ = pc.WriteTo(b[:n], a)
 		}
 	}()
 	return pc.LocalAddr().String()
@@ -90,13 +90,13 @@ func TestTidalLink(t *testing.T) {
 			t.Fatalf("%s tcp dial: %v", mode, err)
 		}
 		msg := bytes.Repeat([]byte("tidal"), 100000)
-		go c.Write(msg)
+		go func() { _, _ = c.Write(msg) }()
 		got := make([]byte, len(msg))
-		c.SetDeadline(time.Now().Add(10 * time.Second))
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
 		if _, err := io.ReadFull(c, got); err != nil || !bytes.Equal(got, msg) {
 			t.Fatalf("%s tcp echo: %v", mode, err)
 		}
-		c.Close()
+		_ = c.Close()
 		// UDP
 		u, err := d.DialContext(ctx, "udp", echoUDP(t))
 		if err != nil {
@@ -104,14 +104,14 @@ func TestTidalLink(t *testing.T) {
 		}
 		ok := 0
 		for i := 0; i < 20; i++ {
-			u.Write([]byte("ping"))
-			u.SetReadDeadline(time.Now().Add(2 * time.Second))
+			_, _ = u.Write([]byte("ping"))
+			_ = u.SetReadDeadline(time.Now().Add(2 * time.Second))
 			b := make([]byte, 100)
 			if n, err := u.Read(b); err == nil && string(b[:n]) == "ping" {
 				ok++
 			}
 		}
-		u.Close()
+		_ = u.Close()
 		if ok < 18 {
 			t.Fatalf("%s udp: %d/20 echoed", mode, ok)
 		}

@@ -143,7 +143,7 @@ func TestTransitDialerNeverFallsBackToDirect(t *testing.T) {
 		// fallback would connect to it.
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		accepted := make(chan struct{}, 1)
 		go func() {
 			if c, err := ln.Accept(); err == nil {
@@ -159,7 +159,7 @@ func TestTransitDialerNeverFallsBackToDirect(t *testing.T) {
 		src := newLinkDialer(t, "socks5://"+ln.Addr().String())
 		landing, err := dialer.NewChainedDialer(context.Background(), option, src)
 		require.NoError(t, err)
-		defer landing.Close()
+		defer func() { _ = landing.Close() }()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()

@@ -123,9 +123,7 @@ func startServer(t *testing.T, password string) string {
 		Streams: true,
 		Reorder: true,
 		Idle:    2 * time.Minute,
-		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return d.DialContext(ctx, network, addr)
-		},
+		Dial:    d.DialContext,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	srv := relay.NewServer(wire, up, cfg)
@@ -218,7 +216,7 @@ func TestEndToEnd(t *testing.T) {
 				t.Fatalf("dial udp: %v", err)
 			}
 			pc := c.(netproxy.PacketConn)
-			defer pc.Close()
+			defer func() { _ = pc.Close() }()
 			_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
 			if _, err := pc.Write([]byte("one")); err != nil {
 				t.Fatal(err)
@@ -317,7 +315,7 @@ func TestExternalServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		pc := c.(netproxy.PacketConn)
-		defer pc.Close()
+		defer func() { _ = pc.Close() }()
 		_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
 		if _, err := pc.Write([]byte("ping")); err != nil {
 			t.Fatal(err)
@@ -350,7 +348,7 @@ func TestMarkControl(t *testing.T) {
 		rc, _ := pc.(*net.UDPConn).SyscallConn()
 		var mark int
 		_ = rc.Control(func(fd uintptr) { mark, _ = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, 36 /* SO_MARK */) })
-		pc.Close()
+		_ = pc.Close()
 		if mark != want {
 			t.Fatalf("SO_MARK %#x, want %#x", mark, want)
 		}
@@ -372,14 +370,14 @@ func TestMarkChangeEndsSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go func() { defer c.Close(); _, _ = io.Copy(c, c) }()
+			go func() { defer func() { _ = c.Close() }(); _, _ = io.Copy(c, c) }()
 		}
 	}()
 	d := newTestDialer(t, fmt.Sprintf("%s://mark-pw@%s?calibrate=0#m", Scheme, server))
@@ -391,7 +389,7 @@ func TestMarkChangeEndsSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		if _, err := c.Write([]byte("hi")); err != nil {
 			t.Fatal(err)
 		}

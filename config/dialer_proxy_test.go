@@ -119,7 +119,7 @@ func TestGroupDialerProxyOrderPutsTransitFirst(t *testing.T) {
 	if len(order) != len(groups) {
 		t.Fatalf("order = %v, want %d entries", order, len(groups))
 	}
-	if !(pos["transit"] < pos["mid"] && pos["mid"] < pos["landing"]) {
+	if pos["transit"] >= pos["mid"] || pos["mid"] >= pos["landing"] {
 		t.Fatalf("order = %v does not put transit groups first", order)
 	}
 }
@@ -288,7 +288,7 @@ routing { fallback: direct }
 	for i, idx := range order {
 		pos[conf.Group[idx].Name] = i
 	}
-	if !(pos["t1"] < pos["t2"] && pos["t2"] < pos["mixed"]) {
+	if pos["t1"] >= pos["t2"] || pos["t2"] >= pos["mixed"] {
 		t.Fatalf("order %v does not put transits first", order)
 	}
 }

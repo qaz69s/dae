@@ -211,7 +211,7 @@ func TestDialerProxyMixedGroupEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	groupA := NewDialerGroup(newTransitTestOption(), "a", aDialers, aAnnos,
 		DialerSelectionPolicy{Policy: consts.DialerSelectionPolicy_Fixed}, func(bool, *dialer.NetworkType, bool) {})
-	defer groupA.Close()
+	defer func() { _ = groupA.Close() }()
 
 	d, a, err := set.FilterAndAnnotateWithDialerProxy(
 		[][]*config_parser.Function{subtagFilter("sub_b"), subtagFilter("sub_c")},
@@ -231,7 +231,7 @@ func TestDialerProxyMixedGroupEndToEnd(t *testing.T) {
 	require.Equal(t, []memberView{{"landing", "a"}, {"plain", ""}}, viewOf(res.Dialers, res.Annotations))
 	mixed := NewDialerGroup(newTransitTestOption(), "mixed", res.Dialers, res.Annotations,
 		DialerSelectionPolicy{Policy: consts.DialerSelectionPolicy_Select}, func(bool, *dialer.NetworkType, bool) {})
-	defer mixed.Close()
+	defer func() { _ = mixed.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -240,7 +240,7 @@ func TestDialerProxyMixedGroupEndToEnd(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		if _, err := io.WriteString(conn, "GET / HTTP/1.0\r\nHost: x\r\n\r\n"); err != nil {
 			return err
 		}

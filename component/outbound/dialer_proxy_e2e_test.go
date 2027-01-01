@@ -66,7 +66,7 @@ func (s *miniSocks5) snapshot() (accepted, dialed []string) {
 }
 
 func (s *miniSocks5) serve(c net.Conn) {
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	s.mu.Lock()
 	s.accepted = append(s.accepted, c.RemoteAddr().String())
 	s.mu.Unlock()
@@ -126,7 +126,7 @@ func (s *miniSocks5) serve(c net.Conn) {
 		_, _ = c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
 		return
 	}
-	defer up.Close()
+	defer func() { _ = up.Close() }()
 	s.mu.Lock()
 	s.dialed = append(s.dialed, target+" via "+up.LocalAddr().String())
 	s.mu.Unlock()
@@ -159,7 +159,7 @@ func TestDialerProxyEndToEndThroughLocalSocks5(t *testing.T) {
 	transitGroup := NewDialerGroup(newTransitTestOption(), "transit", []*dialer.Dialer{transitNode},
 		newEmptyAnnotations(1), DialerSelectionPolicy{Policy: consts.DialerSelectionPolicy_MinMovingAverageLatencies},
 		func(bool, *dialer.NetworkType, bool) {})
-	defer transitGroup.Close()
+	defer func() { _ = transitGroup.Close() }()
 
 	// The same landing node, once direct (as in an ordinary group) and once
 	// chained: separate instances.
@@ -169,7 +169,7 @@ func TestDialerProxyEndToEndThroughLocalSocks5(t *testing.T) {
 	option.DialerProxyGroup = transitGroup.Name
 	chained, err := dialer.NewChainedDialer(context.Background(), option, direct)
 	require.NoError(t, err)
-	defer chained.Close()
+	defer func() { _ = chained.Close() }()
 	require.NotSame(t, direct, chained)
 	require.Equal(t, direct.Property().Name, chained.Property().Name)
 

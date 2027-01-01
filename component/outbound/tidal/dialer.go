@@ -66,7 +66,7 @@ func (d *Dialer) client(mn netproxy.MagicNetwork) (*tunnel.Client, error) {
 		}
 		pc, ok := c.(netproxy.PacketConn)
 		if !ok {
-			c.Close()
+			_ = c.Close()
 			return nil, nil, errors.New("tidal: next dialer did not return a packet conn")
 		}
 		ra := serverUDPAddr(c, server)
@@ -162,7 +162,7 @@ func (d *Dialer) DialContext(ctx context.Context, network, addr string) (netprox
 		go func() {
 			select {
 			case <-assoc.Done():
-				u.Close()
+				_ = u.Close()
 			case <-u.closed:
 			}
 		}()
@@ -177,7 +177,7 @@ func (d *Dialer) Close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for k, c := range d.clients {
-		c.Close()
+		_ = c.Close()
 		delete(d.clients, k)
 	}
 	return nil
@@ -293,7 +293,7 @@ func (u *udpConn) Write(b []byte) (int, error) {
 func (u *udpConn) Close() error {
 	u.once.Do(func() {
 		close(u.closed)
-		u.assoc.Close()
+		_ = u.assoc.Close()
 	})
 	return nil
 }
