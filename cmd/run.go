@@ -499,6 +499,8 @@ func (r *Runner) Run() (err error) {
 	// Url providers the first generation started without (no cache yet) are
 	// downloaded right away through it, then reloaded in.
 	go runRuleProviderFetcher(refresherCtx, log, queueRuleProviderReload(log, reloadManager, "Rule providers downloaded"))
+	setRuleProviderAPIReload(queueRuleProviderReload(log, reloadManager, "Rule provider refreshed from the API"))
+	defer setRuleProviderAPIReload(nil)
 
 	var apiServer *nativeapi.Server
 	if conf.Api.Enabled {
@@ -542,6 +544,7 @@ func (r *Runner) Run() (err error) {
 		server.SetDatapathProvider(provider)
 		server.SetRulesProvider(provider)
 		server.SetProviderProvider(provider)
+		server.SetRuleProviderProvider(provider)
 		server.SetGeoDataProvider(provider)
 		server.SetDnsProvider(provider)
 		server.SetConnectionProvider(provider)

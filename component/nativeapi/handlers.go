@@ -49,6 +49,7 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request, full bo
 			"memory_history":       "/api/v1/runtime/memory/history",
 			"logs":                 "/api/v1/logs",
 			"providers":            "/api/v1/providers",
+			"rule_providers":       "/api/v1/rule-providers",
 			"rules":                "/api/v1/rules",
 			"routing_trace":        "/api/v1/routing/trace",
 			"operations":           "/api/v1/operations/{operation_id}",
@@ -204,6 +205,14 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		resources["providers"] = map[string]any{"available": false}
+	}
+	if s.ruleProviders != nil {
+		resources["rule_providers"] = map[string]any{
+			"available":   true,
+			"can_refresh": true,
+		}
+	} else {
+		resources["rule_providers"] = map[string]any{"available": false}
 	}
 	if s.dns != nil {
 		resources["dns_cache"] = map[string]any{

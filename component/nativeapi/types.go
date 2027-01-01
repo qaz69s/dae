@@ -467,6 +467,11 @@ type RoutingRule struct {
 	Must       bool        `json:"must"`
 	Source     *RuleSource `json:"source"`
 	Kind       string      `json:"kind"`
+	// RuleSets names the rule providers the expression references.
+	RuleSets []string `json:"rule_sets,omitempty"`
+	// Size is the number of entries those rule providers hold, when the
+	// expression references any.
+	Size *uint64 `json:"size,omitempty"`
 }
 
 type RuleSource struct {

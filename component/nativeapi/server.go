@@ -61,24 +61,25 @@ type Server struct {
 	provider RuntimeProvider
 	log      *logrus.Logger
 
-	groups      GroupProvider
-	operations  OperationProvider
-	config      ConfigProvider
-	traffic     TrafficHistoryProvider
-	nodes       NodeProvider
-	outbounds   OutboundProvider
-	memory      MemoryProvider
-	directStats DirectStatsProvider
-	datapath    DatapathProvider
-	rules       RulesProvider
-	providers   ProviderProvider
-	geodata     GeoDataProvider
-	dns         DnsProvider
-	connections ConnectionProvider
-	flows       FlowProvider
-	logs        LogProvider
-	events      EventProvider
-	probes      ProbeProvider
+	groups        GroupProvider
+	operations    OperationProvider
+	config        ConfigProvider
+	traffic       TrafficHistoryProvider
+	nodes         NodeProvider
+	outbounds     OutboundProvider
+	memory        MemoryProvider
+	directStats   DirectStatsProvider
+	datapath      DatapathProvider
+	rules         RulesProvider
+	providers     ProviderProvider
+	ruleProviders RuleProviderProvider
+	geodata       GeoDataProvider
+	dns           DnsProvider
+	connections   ConnectionProvider
+	flows         FlowProvider
+	logs          LogProvider
+	events        EventProvider
+	probes        ProbeProvider
 
 	httpServer *http.Server
 	listener   net.Listener
@@ -501,6 +502,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleRoutingTrace(w, r)
 	case "/api/v1/providers":
 		s.handleProviders(w, r)
+	case "/api/v1/rule-providers":
+		s.handleRuleProviders(w, r)
 	case "/api/v1/geodata":
 		s.handleGeoData(w, r)
 	case "/api/v1/dns/cache":
@@ -543,6 +546,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.handleNode(w, r)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/providers/"):
 			s.handleProvider(w, r)
+		case strings.HasPrefix(r.URL.Path, "/api/v1/rule-providers/"):
+			s.handleRuleProvider(w, r)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/dns/cache/"):
 			s.handleDnsCacheEntry(w, r)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/connections/"):

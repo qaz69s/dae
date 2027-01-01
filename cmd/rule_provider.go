@@ -53,6 +53,9 @@ type ruleProviderState struct {
 	providers []ruleset.Provider
 	pending   []ruleset.Provider
 	loader    *ruleset.Loader
+	// set is what the generation loaded, by provider name; a pending
+	// provider has a nil entry.
+	set ruleset.Set
 }
 
 var currentRuleProviders atomic.Pointer[ruleProviderState]
@@ -97,7 +100,7 @@ func loadRuleProviders(log *logrus.Logger, conf *config.Config, configDir string
 	if err != nil {
 		return nil, err
 	}
-	currentRuleProviders.Store(&ruleProviderState{providers: providers, pending: pending, loader: loader})
+	currentRuleProviders.Store(&ruleProviderState{providers: providers, pending: pending, loader: loader, set: set})
 	if len(pending) > 0 {
 		counts := pendingRuleProviderRefs(conf, set)
 		for _, p := range pending {
@@ -229,6 +232,7 @@ func runRuleProviderFetcher(ctx context.Context, log *logrus.Logger, reload func
 			}
 			for i, err := range errs {
 				a := dueAttempts[i]
+				recordRuleProviderResult(due[i].Name, err)
 				if err == nil {
 					a.done = true
 					reloadAt = time.Now().Add(ruleProviderReloadDebounce)
@@ -331,6 +335,7 @@ func refreshRuleProvidersOnce(ctx context.Context, log *logrus.Logger) (changed 
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			updated, err := state.loader.Refresh(ctx, &p)
+			recordRuleProviderResult(p.Name, err)
 			if err != nil {
 				log.Warnf("rule_provider %q: refresh failed, keeping the current copy: %v", p.Name, err)
 				return

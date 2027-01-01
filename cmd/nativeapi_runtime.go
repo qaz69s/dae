@@ -61,6 +61,7 @@ func (p *nativeAPIProvider) RoutingRules(ctx context.Context) (nativeapi.RuleLis
 			Kind:       "rule",
 		})
 	}
+	annotateRuleSetSizes(list.Rules)
 	fallbackIndex := len(list.Rules)
 	list.Rules = append(list.Rules, nativeapi.RoutingRule{
 		RuleID:     "traffic:fallback",

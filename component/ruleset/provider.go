@@ -342,6 +342,9 @@ func readFileLimited(path string, maxSize int64) ([]byte, error) {
 	return data, nil
 }
 
+// RedactURL drops the query and user info, which may carry tokens.
+func RedactURL(u string) string { return redactURL(u) }
+
 // redactURL drops the query and user info, which may carry tokens.
 func redactURL(u string) string {
 	if i := strings.IndexAny(u, "?#"); i >= 0 {
