@@ -1,0 +1,97 @@
+name: Tsubasa Sync
+run-name: Follow upstream tsubasa (${{ github.event_name }})
+
+# Keeps github.com/AFK-in-RL/tsubasa at its newest tagged release. When a newer
+# tag is out: bump go.mod, test the tsubasa outbound, build dae, commit to main
+# and cut the next Joey release (patch + 1), which the panel's core upgrade and
+# openwrt-feed's joey sync then pick up. Tags only, never upstream main.
+
+on:
+  schedule:
+    - cron: '0 20 * * *' # 04:00 Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: 'Cut a Joey release even when tsubasa is already current'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: tsubasa-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      MODULE: github.com/AFK-in-RL/tsubasa
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Compare with upstream
+        id: check
+        run: |
+          current="$(go list -m -f '{{.Version}}' "$MODULE")"
+          latest="$(GOFLAGS=-mod=mod go list -m -f '{{.Version}}' "$MODULE@latest")"
+          echo "current=$current latest=$latest"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$current" = "$latest" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bump go.mod
+        if: steps.check.outputs.update == 'true'
+        run: |
+          go get "$MODULE@${{ steps.check.outputs.latest }}"
+          go mod tidy
+          git diff --stat go.mod go.sum
+
+      - name: Install clang
+        if: steps.check.outputs.update == 'true' || inputs.force_release
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang-22 llvm-22
+
+      - name: Test the tsubasa outbound and build dae
+        if: steps.check.outputs.update == 'true' || inputs.force_release
+        run: |
+          make CLANG=clang-22 STRIP=llvm-strip-22 OUTPUT=build/dae
+          go test -count=1 ./component/outbound/tsubasa/
+          ./build/dae --version
+
+      - name: Commit to main
+        if: steps.check.outputs.update == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add go.mod go.sum
+          git commit -m "deps: tsubasa ${{ steps.check.outputs.latest }} (was ${{ steps.check.outputs.current }})"
+          git push origin HEAD:main
+
+      - name: Cut the next Joey release
+        if: steps.check.outputs.update == 'true' || inputs.force_release
+        run: |
+          last="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)"
+          last="${last#v}"
+          IFS=. read -r major minor patch <<<"${last%%[-+]*}"
+          next="$major.$minor.$((patch + 1))"
+          echo "last release v$last, releasing v$next"
+          gh workflow run joey-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$next"
+          echo "### tsubasa ${{ steps.check.outputs.latest }} -> Joey v$next" >> "$GITHUB_STEP_SUMMARY"
