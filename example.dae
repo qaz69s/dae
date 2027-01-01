@@ -411,6 +411,7 @@ group {
 #rule_provider {
 #    # Downloaded through the outbound the routing below picks for github.com, cached in
 #    # <config dir>/rules/cn.mrs, refreshed every interval seconds (dae reloads when it changes).
+#    # Without a cache dae starts without the rules using it, downloads it once running, then reloads.
 #    cn {
 #        url: 'https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geosite/cn.mrs'
 #        behavior: domain        # domain | ipcidr | classical
