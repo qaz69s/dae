@@ -52,6 +52,12 @@ func upstreamName2Id(dnsCfg *config.Dns) map[string]uint8 {
 // reachability is deliberately not tested because dns.New does not test it
 // either.
 func ValidateRouting(log *logrus.Logger, dnsCfg *config.Dns, externGeoDataDirs []string) error {
+	return ValidateRoutingWithRuleSets(log, dnsCfg, externGeoDataDirs, nil)
+}
+
+// ValidateRoutingWithRuleSets is ValidateRouting with the rule sets
+// qname(ruleset:<name>) and ip(ruleset:<name>) resolve to.
+func ValidateRoutingWithRuleSets(log *logrus.Logger, dnsCfg *config.Dns, externGeoDataDirs []string, ruleSets routing.RuleSetResolver) error {
 	if dnsCfg == nil {
 		return nil
 	}
@@ -67,6 +73,7 @@ func ValidateRouting(log *logrus.Logger, dnsCfg *config.Dns, externGeoDataDirs [
 	datReader := &routing.DatReaderOptimizer{
 		Logger:         log,
 		LocationFinder: assets.NewLocationFinder(externGeoDataDirs),
+		RuleSets:       ruleSets,
 	}
 
 	requestProgram, err := NewNormalizedRequestRoutingProgram(

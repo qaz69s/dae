@@ -42,6 +42,8 @@ type NewOption struct {
 	UpstreamReadyCallback   func(dnsUpstream *Upstream) (err error)
 	UpstreamResolverNetwork string
 	UpstreamHostResolver    func(ctx context.Context, host string, network string) (*netutils.Ip46, error, error)
+	// RuleSets resolves qname(ruleset:<name>) and ip(ruleset:<name>).
+	RuleSets routing.RuleSetResolver
 }
 
 func New(dns *config.Dns, opt *NewOption) (s *Dns, err error) {
@@ -91,7 +93,7 @@ func New(dns *config.Dns, opt *NewOption) (s *Dns, err error) {
 		s.upstreamTags = append(s.upstreamTags, tag)
 	}
 	requestProgram, err := NewNormalizedRequestRoutingProgram(dns.Routing.Request.Rules, dns.Routing.Request.Fallback,
-		&routing.DatReaderOptimizer{Logger: opt.Logger, LocationFinder: opt.LocationFinder},
+		&routing.DatReaderOptimizer{Logger: opt.Logger, LocationFinder: opt.LocationFinder, RuleSets: opt.RuleSets},
 		&routing.MergeAndSortRulesOptimizer{},
 		&routing.DeduplicateParamsOptimizer{},
 	)
@@ -100,7 +102,7 @@ func New(dns *config.Dns, opt *NewOption) (s *Dns, err error) {
 	}
 
 	responseProgram, err := routing.NewNormalizedProgram(dns.Routing.Response.Rules, dns.Routing.Response.Fallback,
-		&routing.DatReaderOptimizer{Logger: opt.Logger, LocationFinder: opt.LocationFinder},
+		&routing.DatReaderOptimizer{Logger: opt.Logger, LocationFinder: opt.LocationFinder, RuleSets: opt.RuleSets},
 		&routing.MergeAndSortRulesOptimizer{},
 		&routing.DeduplicateParamsOptimizer{},
 	)

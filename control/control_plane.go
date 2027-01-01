@@ -194,6 +194,9 @@ type ControlPlaneBuildOptions struct {
 	// listener settings cannot change on reload, so deciding this at build time
 	// is safe.
 	RoutingTraceEnabled bool
+	// RuleSets resolves the rule_provider references of the routing and DNS
+	// rules to the rule sets loaded for this generation.
+	RuleSets routing.RuleSetResolver
 }
 
 var (
@@ -632,6 +635,7 @@ func NewControlPlaneWithContextOptions(
 	option.DaeDNS, err = daedns.NewWithOption(log, global, dnsConfig, &daedns.NewOption{
 		LocationFinder: locationFinder,
 		DirectDialer:   directDialer,
+		RuleSets:       buildOpts.RuleSets,
 	})
 	if err != nil {
 		return nil, err
@@ -820,7 +824,7 @@ func NewControlPlaneWithContextOptions(
 	if err := checkCtx("optimize routing rules"); err != nil {
 		return nil, err
 	}
-	datReader := &routing.DatReaderOptimizer{Logger: log, LocationFinder: locationFinder}
+	datReader := &routing.DatReaderOptimizer{Logger: log, LocationFinder: locationFinder, RuleSets: buildOpts.RuleSets}
 	var routingTraceProgram *routing.NormalizedProgram
 	if buildOpts.RoutingTraceEnabled && len(routingA.Rules) <= MaxRoutingTraceRuleSteps {
 		traceProgram, traceErr := routing.NewNormalizedProgram(routingA.Rules, routingA.Fallback,
@@ -1053,6 +1057,7 @@ func NewControlPlaneWithContextOptions(
 		UpstreamReadyCallback:   plane.dnsUpstreamReadyCallback,
 		UpstreamResolverNetwork: common.MagicNetwork("udp", global.SoMarkFromDae, global.Mptcp),
 		UpstreamHostResolver:    upstreamHostResolver,
+		RuleSets:                buildOpts.RuleSets,
 	})
 	if err != nil {
 		return nil, err

@@ -166,12 +166,17 @@ func (o *DeduplicateParamsOptimizer) Optimize(rules []*config_parser.RoutingRule
 type DatReaderOptimizer struct {
 	LocationFinder *assets.LocationFinder
 	Logger         *logrus.Logger
-	mu             sync.Mutex
+	// RuleSets resolves "ruleset:<name>" params and ruleset(<name>)
+	// functions to the rule_provider entries loaded for this generation. nil
+	// makes every ruleset reference an error.
+	RuleSets RuleSetResolver
+	mu       sync.Mutex
 	// Cached params are immutable by contract once stored.
 	// cloneParams only copies the slice container while sharing *Param objects.
 	// Downstream optimizers must not mutate Param fields.
 	geoSiteCache map[string][]*config_parser.Param
 	geoIpCache   map[string][]*config_parser.Param
+	ruleSetCache map[string][]*config_parser.Param
 }
 
 func cloneParams(params []*config_parser.Param) []*config_parser.Param {
@@ -316,6 +321,10 @@ func (o *DatReaderOptimizer) loadGeoIp(filename string, code string) (params []*
 }
 
 func (o *DatReaderOptimizer) Optimize(rules []*config_parser.RoutingRule) ([]*config_parser.RoutingRule, error) {
+	rules, err := o.expandRuleSetFunctions(rules)
+	if err != nil {
+		return nil, err
+	}
 	// Process rules in parallel for better performance.
 	// Limit concurrency to avoid overwhelming the system.
 	type ruleResult struct {
@@ -349,6 +358,8 @@ func (o *DatReaderOptimizer) Optimize(rules []*config_parser.RoutingRule) ([]*co
 						params, loadErr = o.loadGeoSite("geosite", param.Val)
 					case "geoip":
 						params, loadErr = o.loadGeoIp("geoip", param.Val)
+					case RuleSetParamKey:
+						params, loadErr = o.loadRuleSet(f.Name, param.Val)
 					case "ext":
 						fields := strings.SplitN(param.Val, ":", 2)
 						switch f.Name {
@@ -368,6 +379,10 @@ func (o *DatReaderOptimizer) Optimize(rules []*config_parser.RoutingRule) ([]*co
 						return
 					}
 					newParams = append(newParams, params...)
+				}
+				if len(newParams) == 0 && functionHasRuleSetParam(f) {
+					results <- ruleResult{idx, nil, fmt.Errorf("%v(%v): the rule-set has no entries usable in function %v", f.Name, ruleSetNames(f), f.Name)}
+					return
 				}
 				f.Params = newParams
 			}

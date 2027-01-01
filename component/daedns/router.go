@@ -93,6 +93,8 @@ type lookupCall struct {
 type NewOption struct {
 	LocationFinder *assets.LocationFinder
 	DirectDialer   netproxy.Dialer
+	// RuleSets resolves qname(ruleset:<name>) in the DNS request rules.
+	RuleSets routing.RuleSetResolver
 }
 
 type compiledMatcher[T any] struct {
@@ -130,7 +132,9 @@ func NewWithOption(log *logrus.Logger, global *config.Global, dnsCfg *config.Dns
 
 	locationFinder := assets.NewLocationFinder(nil)
 	directDialer := direct.SymmetricDirect
+	var ruleSets routing.RuleSetResolver
 	if opt != nil {
+		ruleSets = opt.RuleSets
 		if opt.LocationFinder != nil {
 			locationFinder = opt.LocationFinder
 		}
@@ -139,7 +143,7 @@ func NewWithOption(log *logrus.Logger, global *config.Global, dnsCfg *config.Dns
 		}
 	}
 	requestProgram, err := componentdns.NewNormalizedRequestRoutingProgram(dnsCfg.Routing.Request.Rules, dnsCfg.Routing.Request.Fallback,
-		&routing.DatReaderOptimizer{Logger: log, LocationFinder: locationFinder},
+		&routing.DatReaderOptimizer{Logger: log, LocationFinder: locationFinder, RuleSets: ruleSets},
 		&routing.MergeAndSortRulesOptimizer{},
 		&routing.DeduplicateParamsOptimizer{},
 	)
