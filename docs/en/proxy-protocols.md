@@ -15,6 +15,7 @@ dae supports the following proxy protocols:
 | Hysteria2 | | [Hysteria2](https://v2.hysteria.network/docs/developers/URI-Scheme) |
 | AnyTLS | | [AnyTLS](https://github.com/anytls/anytls-go/blob/main/docs/uri_scheme.md) |
 | Tidal | | [Tidal](https://github.com/qaz69s/Tidal) `tidal://PASSWORD@HOST:PORT?sni=NAME&pin=SHA256#NAME` |
+| tsubasa | TCP, full-cone UDP; `look=quic`, `obfs`, FEC, failover servers. Not: `transport=faketcp`/`auto`, `look=tls`, `via=`. Links PolyForm-Noncommercial-1.0.0 code: noncommercial use only | [tsubasa](https://github.com/qaz69s/dae/blob/main/component/outbound/tsubasa/README.md) `tsubasa://PASSWORD@HOST:PORT[,HOST2:PORT2]?look=quic#NAME` |
 | Proxy chain (flexible protocol) | | [Proxy chain](https://github.com/daeuniverse/dae/discussions/236) |
 
 ## URI examples
