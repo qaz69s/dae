@@ -65,6 +65,14 @@ tcp+udp://<host>:<port>
 default port: 53
 ```
 
+### Fake IP
+
+```
+fakeip://<any host>[:<port>][?inet4_range=198.18.0.0/15&inet6_range=<prefix>&ttl=1]
+```
+
+Answers `A` (and, with `inet6_range`, `AAAA`) queries with fake addresses instead of asking a server; only the names routed to it get them. See [fakeip.md](fakeip.md).
+
 For queries that dae forwards on behalf of clients, dae retries a truncated
 answer (`TC=1`, RFC 1035 §4.2.1) over TCP, as RFC 7766 §5 requires. For a
 `udp://` upstream, dae retries only after a truncated answer; for a
@@ -102,7 +110,7 @@ dns {
     #bind: '127.0.0.1:5353'
 
     upstream {
-        # Scheme list: tcp, udp, tcp+udp, https, tls, http3, h3, quic, details see above Schema.
+        # Scheme list: tcp, udp, tcp+udp, https, tls, http3, h3, quic, fakeip, details see above Schema.
         # If host is a domain and has both IPv4 and IPv6 record, dae will automatically choose
         # IPv4 or IPv6 to use according to group policy (such as min latency policy).
         # Please make sure DNS traffic will go through and be forwarded by dae, which is REQUIRED for domain routing.
@@ -124,6 +132,8 @@ dns {
         # ali_dot: 'tls://dns.alidns.com:853'
 
         # doh_custom_path: 'https://dns.example.com:443/custom-path'
+
+        # fakeip: 'fakeip://fakeip'   # fake addresses from 198.18.0.0/15, see fakeip.md
     }
     # The routing format of 'request' and 'response' is similar with section 'routing'.
     # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/routing.md

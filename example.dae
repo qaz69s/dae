@@ -244,7 +244,7 @@ dns {
     # bind: 'tcp+udp://127.0.0.1:5353'
 
     upstream {
-        # Value can be scheme://host:port, where the scheme can be tcp/udp/tcp+udp/h3/http3/quic/https/tls.
+        # Value can be scheme://host:port, where the scheme can be tcp/udp/tcp+udp/h3/http3/quic/https/tls/fakeip.
         # If the protocol is h3/http3/https, it supports setting a custom path, that is, the format can be "protocol://host:port/custom path".
         # If host is a domain and has both IPv4 and IPv6 record, dae will automatically choose
         # IPv4 or IPv6 to use according to group policy (such as min latency policy).
@@ -267,6 +267,12 @@ dns {
         # ali_dot: 'tls://dns.alidns.com:853'
 
         # doh_custom_path: 'https://dns.example.com:443/custom-path'
+
+        # Fake IP: answer with addresses from a reserved range instead of asking a server. Only the names
+        # dns routing sends here get fake addresses; connections to them are routed and dialed by the domain.
+        # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/fakeip.md
+        # fakeip: 'fakeip://fakeip'
+        # fakeip: 'fakeip://fakeip?inet4_range=198.18.0.0/15&inet6_range=fc00::/18&ttl=1'
     }
     routing {
         # According to the request of dns query, decide to use which DNS upstream.
@@ -274,6 +280,8 @@ dns {
         request {
             # Lookup China mainland domains using alidns, otherwise googledns.
             qname(geosite:cn) -> alidns
+            # With the fakeip upstream above, hand out fake addresses for everything else instead:
+            # fallback: fakeip
 
             # The same request block can also route dae's own internal DNS lookups.
             # These selectors are independent from normal qname/qtype matching and can only use names

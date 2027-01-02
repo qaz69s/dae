@@ -54,6 +54,8 @@ dip(101.97.0.0/16) -> direct
 dip(geoip:private) -> direct
 ```
 
+With a [`fakeip://` DNS upstream](fakeip.md), `dip()` never matches a fake address: connections to fake addresses are routed by their mapped domain, and `dip()` rules keep working for every real address.
+
 ### Source IP
 
 ```shell

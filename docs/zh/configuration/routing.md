@@ -54,6 +54,8 @@ dip(101.97.0.0/16) -> direct
 dip(geoip:private) -> direct
 ```
 
+使用 [`fakeip://` DNS 上游](fakeip.md) 时，`dip()` 永远不匹配假地址：发往假地址的连接按映射的域名路由，`dip()` 规则对所有真实地址照常生效。
+
 ### 来源 IP
 
 ```shell

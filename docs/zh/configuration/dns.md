@@ -65,6 +65,14 @@ tcp+udp://<host>:<port>
 default port: 53
 ```
 
+### Fake IP
+
+```
+fakeip://<任意主机>[:<端口>][?inet4_range=198.18.0.0/15&inet6_range=<网段>&ttl=1]
+```
+
+不询问任何服务器，直接用假地址应答 `A`（设置 `inet6_range` 时还有 `AAAA`）查询；只有分流到它的域名会拿到假地址。见 [fakeip.md](fakeip.md)。
+
 对于 dae 代替客户端转发的查询，收到截断的响应（`TC=1`，RFC 1035 §4.2.1）时，dae 会按 RFC 7766 §5 的要求通过 TCP 重试。`udp://` 上游只在响应被截断后重试；`tcp+udp://` 上游在任何 UDP 失败后都会重试。由 `sub()`、`node()` 和 `subnode()` 选中的 dae 自身查询在 `udp://` 上游没有这种重试。响应被截断时查询直接失败，错误为 `internal dns response truncated`。只有 `tcp+udp://` 上游会通过 TCP 重试这些查询，因此预期响应较大时，这些规则应指向 `tcp+udp://` 或 `tcp://` 上游。
 
 内置目标 `asis` 沿用客户端所用的地址和端口，但不沿用客户端的传输方式：dae 总是通过 UDP 查询该服务器，即使客户端是通过 TCP 发起查询。`asis` 不会通过 TCP 重试。该服务器回复 `TC=1` 时，dae 丢弃服务器的响应。dae 改为根据客户端的查询构造一条消息回复客户端：ID 和 Question 段与查询相同，`NOERROR`、`RA=1`、`TC=1`，Answer 段为空。之后由客户端决定是否通过 TCP 重试。其他协议仍使用各自指定的传输方式。
@@ -88,7 +96,7 @@ dns {
     #bind: '127.0.0.1:5353'
 
     upstream {
-        # Scheme list: tcp, udp, tcp+udp, https, tls, http3, h3, quic, details see above Schema.
+        # Scheme list: tcp, udp, tcp+udp, https, tls, http3, h3, quic, fakeip, details see above Schema.
         # If host is a domain and has both IPv4 and IPv6 record, dae will automatically choose
         # IPv4 or IPv6 to use according to group policy (such as min latency policy).
         # Please make sure DNS traffic will go through and be forwarded by dae, which is REQUIRED for domain routing.
@@ -110,6 +118,8 @@ dns {
         # ali_dot: 'tls://dns.alidns.com:853'
 
         # doh_custom_path: 'https://dns.example.com:443/custom-path'
+
+        # fakeip: 'fakeip://fakeip'   # fake addresses from 198.18.0.0/15, see fakeip.md
     }
     # The routing format of 'request' and 'response' is similar with section 'routing'.
     # See https://github.com/daeuniverse/dae/blob/main/docs/en/configuration/routing.md
