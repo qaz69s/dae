@@ -15,7 +15,7 @@ dae 支持以下代理协议：
 | Hysteria2 | — | [Hysteria2](https://v2.hysteria.network/docs/developers/URI-Scheme) |
 | AnyTLS | — | [AnyTLS](https://github.com/anytls/anytls-go/blob/main/docs/uri_scheme.md) |
 | Tidal | — | [Tidal](https://github.com/qaz69s/Tidal) `tidal://密码@主机:端口?sni=名称&pin=SHA256#名称` |
-| tsubasa | TCP、全锥 UDP；`look=quic`、`obfs`、FEC、多服务器故障转移。不支持：`transport=faketcp`/`auto`、`look=tls`、`via=`。链接了 PolyForm-Noncommercial-1.0.0 代码，仅限非商业用途 | [tsubasa](https://github.com/qaz69s/dae/blob/main/component/outbound/tsubasa/README.md) `tsubasa://密码@主机:端口[,主机2:端口2]?look=quic#名称` |
+| tsubasa | TCP、全锥 UDP；`look=quic`/`tls`、`obfs`、FEC、多服务器故障转移、`transport=faketcp`/`faketcp-auto`（原始套接字，需 root）、中继链（`via=`）。不支持：mesh、置于其他代理之后的 tsubasa 节点。链接了 PolyForm-Noncommercial-1.0.0 代码，仅限非商业用途 | [tsubasa](https://github.com/qaz69s/dae/blob/main/component/outbound/tsubasa/README.md) `tsubasa://密码@主机:端口[,主机2:端口2]?look=quic#名称` |
 | 代理链（灵活协议） | — | [Proxy chain](https://github.com/daeuniverse/dae/discussions/236) |
 
 表中协议均已支持。“—”表示原文未列出细分信息或 URI 参考链接。

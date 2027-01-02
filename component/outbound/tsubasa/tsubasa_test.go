@@ -94,8 +94,6 @@ func TestParseLink(t *testing.T) {
 	for _, bad := range []string{
 		"tsubasa://1.2.3.4:15300",
 		"tsubasa://pw@1.2.3.4",
-		"tsubasa://pw@1.2.3.4:15300?transport=faketcp",
-		"tsubasa://pw@1.2.3.4:15300?via=x",
 		"tsubasa://pw@1.2.3.4:15300?look=quic&obfs=tls",
 		"tsubasa://pw@1.2.3.4:15300?paths=x",
 	} {
@@ -103,6 +101,76 @@ func TestParseLink(t *testing.T) {
 			t.Errorf("%s: no error", bad)
 		} else if strings.Contains(err.Error(), "pw") {
 			t.Errorf("%s: error quotes the password: %v", bad, err)
+		}
+	}
+}
+
+// TestParseLinkTransportLookVia: the transports, looks and chains of
+// tsubasa's share-links (subscribe.Node.URI) reach the relay's config.
+func TestParseLinkTransportLookVia(t *testing.T) {
+	for _, c := range []struct {
+		link, transport, look, lookName string
+	}{
+		{"tsubasa://pw@1.2.3.4:15300", "udp", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=udp", "udp", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=tcp", "udp", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=tcp&look=tls", "udp", "quic", ""}, // the TCP channel's links before 312
+		{"tsubasa://pw@1.2.3.4:15300?transport=faketcp", "faketcp", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=FakeTCP&obfs=tls", "faketcp", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=faketcp&look=tls&sni=www.example.com", "faketcp", "tls", "www.example.com"},
+		{"tsubasa://pw@1.2.3.4:15300?transport=faketcp-auto", "auto", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=auto", "auto", "", ""},
+		{"tsubasa://pw@1.2.3.4:15300?transport=faketcp-auto&look=quic&look-name=a.example", "auto", "quic", "a.example"},
+		{"tsubasa://pw@1.2.3.4:15300?transport=faketcp-auto&also=5.6.7.8", "auto", "", ""},
+	} {
+		l, err := ParseLink(c.link)
+		if err != nil {
+			t.Errorf("%s: %v", c.link, err)
+			continue
+		}
+		if l.Transport != c.transport || l.Look != c.look || l.LookName != c.lookName || l.Via != "" {
+			t.Errorf("%s: transport %q look %q name %q via %q", c.link, l.Transport, l.Look, l.LookName, l.Via)
+			continue
+		}
+		cfg, err := l.config(pskOf("test"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Transport != c.transport || cfg.Look != c.look || cfg.LookName != c.lookName {
+			t.Errorf("%s: config transport %q look %q name %q", c.link, cfg.Transport, cfg.Look, cfg.LookName)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("%s: the relay refuses the config: %v", c.link, err)
+		}
+	}
+
+	// A chain: the servers are its first relay's, via its password.
+	l, err := ParseLink("tsubasa://server-pw@relay.example:15300,10.0.0.2:15300?via=chain%2Fpw&transport=faketcp&look=tls#chained")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Via != "chain/pw" || l.Password != "server-pw" || l.Transport != "faketcp" || l.Look != "tls" || len(l.Servers) != 2 {
+		t.Fatalf("parsed %+v", l)
+	}
+	l2, _ := ParseLink("tsubasa://server-pw@relay.example:15300,10.0.0.2:15300?via=other&transport=faketcp&look=tls#chained")
+	if l.canonical == l2.canonical {
+		t.Fatal("links through chains of different passwords share a session")
+	}
+
+	for _, bad := range []string{
+		"tsubasa://pw@1.2.3.4:15300?transport=quic",
+		"tsubasa://pw@1.2.3.4:15300?look=tls",                            // TLS is under TCP headers
+		"tsubasa://pw@1.2.3.4:15300?transport=faketcp-auto&look=tls",     // auto opens over UDP
+		"tsubasa://pw@1.2.3.4:15300?transport=faketcp&look=quic",         // QUIC is over UDP
+		"tsubasa://pw@1.2.3.4:15300?transport=faketcp&look=tls&obfs=tls", // the look is in the obfuscation's place
+		"tsubasa://pw@1.2.3.4:15300?look=http",
+		"tsubasa://pw@1.2.3.4:15300?transport=faketcp&also=5.6.7.8",
+		"tsubasa://pw@1.2.3.4:15300?via=pwchain&also=5.6.7.8",
+	} {
+		if _, err := ParseLink(bad); err == nil {
+			t.Errorf("%s: no error", bad)
+		} else if strings.Contains(err.Error(), "pw") {
+			t.Errorf("%s: error quotes a password: %v", bad, err)
 		}
 	}
 }
@@ -186,57 +254,134 @@ func TestEndToEnd(t *testing.T) {
 			link := fmt.Sprintf("%s://%s@%s?%s#%s", Scheme, url.PathEscape(password), server, tc.query, tc.name)
 			d := newTestDialer(t, link)
 
-			// TCP: an HTTP GET over a stream.
-			hc := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
-				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-					c, err := d.DialContext(ctx, network, addr)
-					if err != nil {
-						return nil, err
-					}
-					return c.(net.Conn), nil
-				},
-			}}
-			start := time.Now()
-			resp, err := hc.Get(web.URL)
-			if err != nil {
-				t.Fatalf("GET: %v", err)
-			}
-			got, err := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-			if err != nil || !bytes.Equal(got, body) {
-				t.Fatalf("GET: %d bytes, %v", len(got), err)
-			}
-			t.Logf("GET 1 MiB in %v (session included)", time.Since(start))
+			exercise(t, d, web.URL, body, echo1, echo2)
+		})
+	}
+}
 
-			// UDP: echo, and a second destination on the same conn (full cone).
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			c, err := d.DialContext(ctx, "udp", echo1.LocalAddr().String())
+// exercise runs an HTTP GET of body from webURL over a stream of d, and UDP
+// to two echo servers on one conn of d (full cone).
+func exercise(t *testing.T, d netproxy.Dialer, webURL string, body []byte, echo1, echo2 *net.UDPConn) {
+	t.Helper()
+	// TCP: an HTTP GET over a stream.
+	hc := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := d.DialContext(ctx, network, addr)
 			if err != nil {
-				t.Fatalf("dial udp: %v", err)
+				return nil, err
 			}
-			pc := c.(netproxy.PacketConn)
-			defer func() { _ = pc.Close() }()
-			_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
-			if _, err := pc.Write([]byte("one")); err != nil {
-				t.Fatal(err)
-			}
-			buf := make([]byte, 2048)
-			n, from, err := pc.ReadFrom(buf)
-			if err != nil || string(buf[:n]) != "echo:one" || from.String() != echo1.LocalAddr().String() {
-				t.Fatalf("udp echo: %q from %v, %v", buf[:n], from, err)
-			}
-			if _, err := pc.WriteTo([]byte("two"), echo2.LocalAddr().String()); err != nil {
-				t.Fatal(err)
-			}
-			n, from, err = pc.ReadFrom(buf)
-			if err != nil || string(buf[:n]) != "echo:two" || from.String() != echo2.LocalAddr().String() {
-				t.Fatalf("udp echo 2: %q from %v, %v", buf[:n], from, err)
-			}
-			// The read deadline holds.
-			_ = pc.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-			if _, _, err := pc.ReadFrom(buf); err == nil {
-				t.Fatal("read past its deadline")
+			return c.(net.Conn), nil
+		},
+	}}
+	start := time.Now()
+	resp, err := hc.Get(webURL)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("GET: %d bytes, %v", len(got), err)
+	}
+	t.Logf("GET %d KiB in %v (session included)", len(body)>>10, time.Since(start))
+
+	// UDP: echo, and a second destination on the same conn (full cone).
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := d.DialContext(ctx, "udp", echo1.LocalAddr().String())
+	if err != nil {
+		t.Fatalf("dial udp: %v", err)
+	}
+	pc := c.(netproxy.PacketConn)
+	defer func() { _ = pc.Close() }()
+	_ = pc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := pc.Write([]byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 2048)
+	n, from, err := pc.ReadFrom(buf)
+	if err != nil || string(buf[:n]) != "echo:one" || from.String() != echo1.LocalAddr().String() {
+		t.Fatalf("udp echo: %q from %v, %v", buf[:n], from, err)
+	}
+	if _, err := pc.WriteTo([]byte("two"), echo2.LocalAddr().String()); err != nil {
+		t.Fatal(err)
+	}
+	n, from, err = pc.ReadFrom(buf)
+	if err != nil || string(buf[:n]) != "echo:two" || from.String() != echo2.LocalAddr().String() {
+		t.Fatalf("udp echo 2: %q from %v, %v", buf[:n], from, err)
+	}
+	// The read deadline holds.
+	_ = pc.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	if _, _, err := pc.ReadFrom(buf); err == nil {
+		t.Fatal("read past its deadline")
+	}
+}
+
+// startChainServer runs, on loopback, a server of sessions carried by a chain
+// (tsubasa-tun -carry-listen) whose last hop is the one relay there is, under
+// chainPassword: it returns that relay's address, which a client's via link
+// names, the session inside being under password.
+func startChainServer(t *testing.T, password, chainPassword string) string {
+	t.Helper()
+	wire, err := relay.ListenWire("127.0.0.1:0", "udp", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	hop, carried := relay.NewCarrier(wire, relay.Config{PSK: pskOf(chainPassword), MaxWire: 1452, Reorder: true, Idle: 2 * time.Minute})
+	up, _ := net.ResolveUDPAddr("udp", "127.0.0.1:9") // nothing goes there: all is streams
+	var d net.Dialer
+	srv := relay.NewServer(carried, up, relay.Config{
+		PSK:     pskOf(password),
+		MaxWire: 1452,
+		Streams: true,
+		Reorder: true,
+		Idle:    2 * time.Minute,
+		Dial:    d.DialContext,
+	})
+	go func() { _ = hop.Run(ctx) }()
+	go func() { _ = srv.Run(ctx) }()
+	t.Cleanup(func() { cancel(); _ = carried.Close(); _ = wire.Close() })
+	return wire.LocalAddr().String()
+}
+
+// TestEndToEndVia: a via link carries its session through a chain to the
+// server at its end, streams and UDP alike.
+func TestEndToEndVia(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs a server and derives keys with Argon2id")
+	}
+	const password, chainPassword = "server-password", "chain/password"
+	first := startChainServer(t, password, chainPassword)
+
+	body := bytes.Repeat([]byte("carried "), 1<<16) // 512 KiB
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(body) }))
+	defer web.Close()
+	echo1, echo2 := udpEcho(t), udpEcho(t)
+
+	for _, tc := range []struct{ name, query string }{
+		{"plain", "calibrate=0"},
+		{"obfs-fec", "calibrate=0&obfs=tls&fec=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			link := fmt.Sprintf("%s://%s@%s?via=%s&%s#via-%s", Scheme, url.PathEscape(password), first, url.QueryEscape(chainPassword), tc.query, tc.name)
+			d := newTestDialer(t, link)
+			exercise(t, d, web.URL, body, echo1, echo2)
+		})
+	}
+
+	// The relay and the server each answer under their own key only.
+	for name, link := range map[string]string{
+		"wrong-chain-password":  fmt.Sprintf("%s://%s@%s?via=wrong&calibrate=0#w1", Scheme, url.PathEscape(password), first),
+		"server-password-alone": fmt.Sprintf("%s://%s@%s?calibrate=0#w2", Scheme, url.PathEscape(password), first),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newTestDialer(t, link)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if c, err := d.DialContext(ctx, "tcp", web.Listener.Addr().String()); err == nil {
+				_ = c.Close()
+				t.Fatal("dialled through the chain without its key")
 			}
 		})
 	}
