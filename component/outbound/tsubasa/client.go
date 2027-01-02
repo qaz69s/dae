@@ -264,13 +264,32 @@ func (c *sharedClient) start(ctx context.Context) (*session, error) {
 		cfg.Logger = log.New(os.Stderr, "tsubasa["+c.link.Name+"] ", log.LstdFlags|log.Lmsgprefix)
 		cfg.Calib.Logger = cfg.Logger
 	}
-	if err := cfg.Validate(); err != nil {
-		return nil, fmt.Errorf("tsubasa: %w", err)
-	}
 	app := newNoPackets()
+	var client *relay.Client
+	if c.link.Via == "" {
+		if err := cfg.Validate(); err != nil {
+			return nil, fmt.Errorf("tsubasa: %w", err)
+		}
+		client = relay.NewPacketClient(app, servers, cfg, c.link.Keepalive)
+	} else {
+		// A chain that carries the session, as tsubasa-tun -via sets it up:
+		// the wire's settings are for the hop to the first relay, under the
+		// chain's key (its sockets carry dae's mark through cfg.Control); the
+		// session inside, under the server's key, goes through it with no
+		// socket of its own, in datagrams of what one hop carries less the
+		// chain's framing.
+		hop := cfg
+		hop.PSK = pskOf(c.link.Via)
+		if err := hop.Validate(); err != nil {
+			return nil, fmt.Errorf("tsubasa: the hop to the first relay: %w", err)
+		}
+		inner := cfg
+		inner.MaxWire, _ = relay.CarriedSizes(cfg.MostUp())
+		client = relay.NewCarriedClientVia(app, servers, hop, inner, c.link.Keepalive)
+	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	s := &session{
-		client: relay.NewPacketClient(app, servers, cfg, c.link.Keepalive),
+		client: client,
 		app:    app,
 		cancel: cancel,
 		ready:  make(chan struct{}),

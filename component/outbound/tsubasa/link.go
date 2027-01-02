@@ -29,17 +29,31 @@ const Scheme = "tsubasa"
 //	tsubasa://PASSWORD@host:port[,host2:port2]?look=quic&paths=2&fec=1#name
 //
 // It accepts the keys of tsubasa's own share-links (subscribe.Node.URI:
-// transport, obfs, sni, look, hello, also, ip) plus client tuning keys
+// transport, obfs, sni, look, hello, via, also, ip) plus client tuning keys
 // (paths, fec, hop, keepalive, ...). PASSWORD is URL-encoded. Keys it does
 // not know (such as ipv6=1, which some install scripts add) are ignored.
+//
+// With via=CHAIN-PASSWORD the servers are the addresses of the first relay of
+// a chain that carries the session (tsubasa-tun -via): the wire's settings
+// (transport, obfs, look, paths, fec, ...) are for the hop to that relay,
+// under CHAIN-PASSWORD, and the session under PASSWORD is with the server at
+// the chain's end (its -carry-listen).
 type Link struct {
 	Name     string
 	Password string
 	Servers  []string // host:port, failover order
 
+	// Transport is the wire: "udp", "faketcp" (the wire under TCP headers,
+	// through raw sockets: root or CAP_NET_RAW) or "auto" (UDP, and fake-TCP
+	// on a path where that delivers more; share-links write it faketcp-auto).
+	Transport string
+	// Via is the password of the chain of relays that carries the session;
+	// "" for none. Servers are then the chain's first relay.
+	Via string
+
 	Obfs       bool
 	ObfsPrefix string // "", "none" or "tls"
-	Look       string // "" or "quic"
+	Look       string // "", "quic" (udp, auto) or "tls" (faketcp)
 	LookName   string
 	TwoKeys    bool // hello=browser
 	Also       []netip.AddrPort
@@ -84,6 +98,7 @@ func ParseLink(link string) (*Link, error) {
 		return nil, fmt.Errorf("tsubasa: not a %s:// link", Scheme)
 	}
 	l := &Link{
+		Transport: "udp",
 		Keepalive: 15 * time.Second,
 		MaxWire:   1452,
 		Calibrate: true,
@@ -149,16 +164,22 @@ func ParseLink(link string) (*Link, error) {
 		return "", false
 	}
 
+	legacyTCP := false
 	if v, ok := get("transport"); ok {
 		switch strings.ToLower(v) {
 		case "", "udp":
 		case "tcp": // tsubasa's links before 312: the same server over UDP
+			legacyTCP = true
+		case "faketcp":
+			l.Transport = "faketcp"
+		case "auto", "faketcp-auto": // share-links write faketcp-auto, tsubasa-tun's flag auto
+			l.Transport = "auto"
 		default:
-			return nil, fmt.Errorf("tsubasa: transport=%s is not supported by dae (udp only)", v)
+			return nil, fmt.Errorf("tsubasa: transport=%q: want udp, faketcp or faketcp-auto", v)
 		}
 	}
 	if v, ok := get("via"); ok && v != "" {
-		return nil, fmt.Errorf("tsubasa: relay chains (via) are not supported by dae")
+		l.Via = v // a password: never quoted in an error
 	}
 	if v, ok := get("obfs"); ok {
 		switch strings.ToLower(v) {
@@ -186,12 +207,25 @@ func ParseLink(link string) (*Link, error) {
 	if v, ok := get("look"); ok {
 		switch v = strings.ToLower(v); v {
 		case "":
-		case "quic":
+		case "quic", "tls":
 			l.Look = v
-		case "tls":
-			return nil, fmt.Errorf("tsubasa: look=tls is for faketcp, which dae does not support")
+			if legacyTCP && v == "tls" {
+				l.Look = "quic" // as tsubasa's subscribe reads the TCP channel's links
+			}
 		default:
-			return nil, fmt.Errorf("tsubasa: look=%q: want quic", v)
+			return nil, fmt.Errorf("tsubasa: look=%q: want quic or tls", v)
+		}
+	}
+	// The look is a browser's handshake: QUIC over UDP, TLS under TCP headers
+	// (as tsubasa's subscribe.ParseURI checks a link).
+	switch l.Look {
+	case "quic":
+		if l.Transport != "udp" && l.Transport != "auto" {
+			return nil, fmt.Errorf("tsubasa: look=quic is for transport=udp or faketcp-auto, not %s", l.Transport)
+		}
+	case "tls":
+		if l.Transport != "faketcp" {
+			return nil, fmt.Errorf("tsubasa: look=tls is for transport=faketcp, not %s", l.Transport)
 		}
 	}
 	if l.Look != "" && l.Obfs {
@@ -213,6 +247,9 @@ func ParseLink(link string) (*Link, error) {
 			} else {
 				return nil, fmt.Errorf("tsubasa: also=%q: want IP addresses, or IP:PORT, by commas", v)
 			}
+		}
+		if l.Transport == "faketcp" || l.Via != "" {
+			return nil, fmt.Errorf("tsubasa: also is further ways over UDP to a server itself: not for transport=faketcp, nor beside via")
 		}
 	}
 
@@ -351,7 +388,7 @@ func (l *Link) config(psk []byte) (relay.Config, error) {
 		LookName:   l.LookName,
 		TwoKeys:    l.TwoKeys,
 		Also:       l.Also,
-		Transport:  "udp",
+		Transport:  l.Transport,
 		Reorder:    l.Reorder,
 		Paths:      l.Paths,
 		Hop:        l.Hop,
