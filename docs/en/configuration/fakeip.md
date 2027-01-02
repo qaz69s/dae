@@ -40,7 +40,9 @@ Host and port only name the upstream: nothing is dialed, and no `bootstrap_resol
 | `inet6_range` | IPv6 range of fake addresses, for example `fc00::/18`. Optional. Without it, `AAAA` queries get an empty `NOERROR` answer and clients use the IPv4 address. |
 | `ttl` | TTL of the answers, in seconds, `1` to `3600`. Default `1`. Keep it short: clients come back to dae and the mapping stays fresh. |
 
-A range holds one domain per address, up to 262144 domains. When every address is taken, the least recently used domain gives its address to the new one. A mapping is kept as long as it is used: each query for the domain and each new connection to its address refreshes it.
+A range holds one domain per address: 131069 domains with the default `198.18.0.0/15`, and never more than 262144 however large the range. When every address is taken, the least recently used domain gives its address to the new one. A mapping is kept as long as it is used: each query for the domain and each new connection to its address refreshes it.
+
+Several `fakeip://` upstreams share one pool when their ranges are identical. Ranges that overlap without being identical are refused by `dae validate` and at startup.
 
 ## Answers
 
