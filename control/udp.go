@@ -661,6 +661,17 @@ func (c *ControlPlane) handlePktOwned(data []byte, src, realDst netip.AddrPort, 
 		}
 	}()
 
+	// A fake-ip destination stands for the domain mapped to it. Its flows
+	// always get a per-destination (symmetric) endpoint: replies must leave
+	// from the fake address the client sent to, which only the endpoint's
+	// destination key remembers. The mapped domain is looked up below, only
+	// when a new endpoint is needed, so packets of an established flow never
+	// take the pool lock.
+	fakeDst := isFakeIPAddr(realDst.Addr())
+	if fakeDst {
+		forceSymmetricKey = true
+	}
+
 	// Determine the correct endpoint key for initial lookup based on flow classification.
 	// This avoids double sync.Map lookups by pre-selecting the appropriate key:
 	// - Symmetric NAT (Src+Dst) for confirmed QUIC/sniffing sessions on sniff-eligible UDP
@@ -838,6 +849,10 @@ func (c *ControlPlane) handlePktOwned(data []byte, src, realDst netip.AddrPort, 
 
 	// To keep consistency with kernel program, we only sniff DNS request sent to 53.
 	var natTimeout time.Duration
+	if fakeDst && domain == "" && !ueExists {
+		// The pool knows the domain: nothing to sniff.
+		domain = fakeIPDomainForDst(realDst.Addr())
+	}
 	if domain == "" && !ueExists {
 		// Fast path: only sniff-eligible QUIC Initial packets should enter sniffing.
 		// All other UDP traffic should be forwarded immediately without blocking.
@@ -1071,6 +1086,12 @@ getNew:
 			Ctx: c.ctx,
 			// Handler handles response packets and send it to the client.
 			Handler: func(ue *UdpEndpoint, data []byte, from netip.AddrPort) (err error) {
+				if fakeDst {
+					// The reply comes from the real host (or whatever the
+					// proxy reports); the client only accepts it from the
+					// fake address it sent to.
+					from = realDst
+				}
 				return forwardUdpEndpointReplyToClient(replyLog, ue, data, from, realSrc, nil, ue.downloadRecord(c))
 			},
 			NatTimeout:     natTimeout,
@@ -1145,9 +1166,15 @@ getNew:
 					return nil, ob.ErrNoAliveDialer
 				}
 
+				target := dialTarget
+				if fakeDst {
+					// Never send to the fake address: the domain for a
+					// proxy, a real address of it for a direct dialer.
+					target = res.DialTarget
+				}
 				option = &DialOption{
 					// Keep fixed-IP target even if chooseProxyDialer selected a domain target.
-					Target:        dialTarget,
+					Target:        target,
 					Dialer:        res.Dialer,
 					Outbound:      res.Outbound,
 					Network:       res.Network,
@@ -1182,6 +1209,9 @@ getNew:
 		excludedDialer = ue.Dialer
 		retry++
 		goto getNew
+	}
+	if fakeDst {
+		dialTarget = ue.DialTarget
 	}
 	if domain == "" {
 		// It is used for showing.

@@ -9,7 +9,9 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 
 	"github.com/daeuniverse/dae/common"
 	"github.com/daeuniverse/dae/common/consts"
@@ -112,8 +114,18 @@ func (c *ControlPlane) chooseProxyDialer(p *proxyDialParam) (*proxyDialResult, e
 	mark := p.Mark
 	must := p.Must
 
+	// A fake-ip destination stands for a domain: route by that domain and
+	// never dial the fake address itself.
+	fakeTarget, fakeDst, err := lookupFakeIPTarget(dst.Addr(), domain)
+	if err != nil {
+		return nil, err
+	}
+	if fakeDst {
+		domain = fakeTarget.domain
+	}
+
 	dialTarget, shouldReroute, dialIp := c.ChooseDialTarget(outboundIndex, dst, domain)
-	if shouldReroute {
+	if shouldReroute || fakeDst {
 		outboundIndex = consts.OutboundControlPlaneRouting
 	}
 
@@ -143,6 +155,12 @@ func (c *ControlPlane) chooseProxyDialer(p *proxyDialParam) (*proxyDialResult, e
 		mark = newMark
 		// Reset dialTarget.
 		dialTarget, _, dialIp = c.ChooseDialTarget(outboundIndex, dst, domain)
+		if fakeDst {
+			// Proxies resolve the domain remotely. A direct dialer gets a
+			// real address once it is chosen below.
+			dialTarget = net.JoinHostPort(domain, strconv.Itoa(int(dst.Port())))
+			dialIp = false
+		}
 		c.log.Tracef("outbound rerouted: %v => %v",
 			consts.OutboundControlPlaneRouting.String(),
 			outboundIndex.String(),
@@ -215,6 +233,33 @@ func (c *ControlPlane) chooseProxyDialer(p *proxyDialParam) (*proxyDialResult, e
 	}
 
 	selectionNetworkType = endpointNetworkTypeForSelection(selectionNetworkType, admissionNetworkType)
+
+	if fakeDst && outboundIndex != consts.OutboundBlock && !isProxyBackedDialer(d) {
+		// Direct (direct, must_direct, or a direct node in a group): dial a
+		// real address of the domain, never the fake one.
+		realAddr, resolveErr := c.resolveFakeIPDirectAddr(fakeTarget, selectionNetworkType.IpVersion)
+		if resolveErr != nil {
+			return &proxyDialResult{
+				OutboundIndex:           outboundIndex,
+				Outbound:                outbound,
+				Dialer:                  d,
+				Must:                    must,
+				SniffedDomain:           domain,
+				OrigNetworkType:         networkType.StringWithoutDns(),
+				SelectionNetworkType:    selectionNetworkType.StringWithoutDns(),
+				OrigNetworkTypeObj:      networkType,
+				SelectionNetworkTypeObj: selectionNetworkType,
+				AdmissionNetworkTypeObj: admissionNetworkType,
+			}, resolveErr
+		}
+		dialTarget = netip.AddrPortFrom(realAddr, dst.Port()).String()
+		strictIpVersion = true
+		if realVersion := consts.IpVersionFromAddr(realAddr); realVersion != selectionNetworkType.IpVersion {
+			alt := *selectionNetworkType
+			alt.IpVersion = realVersion
+			selectionNetworkType = &alt
+		}
+	}
 
 	return &proxyDialResult{
 		OutboundIndex: outboundIndex,

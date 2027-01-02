@@ -210,7 +210,11 @@ func (c *ControlPlane) handleConnWithRoutingResultOwned(
 		domain     string
 		lRelayConn netproxy.Conn = lConn
 	)
-	if c.shouldTryTcpSniff(dst, routingResult) {
+	if fakeDomain := fakeIPDomainForDst(dst.Addr()); fakeDomain != "" {
+		// The client connected to a fake-ip address: the pool already knows
+		// the domain, so there is nothing to sniff.
+		domain = fakeDomain
+	} else if c.shouldTryTcpSniff(dst, routingResult) {
 		cacheKey := newTcpSniffNegKey(dst, routingResult)
 		now := time.Now()
 		if c.shouldSkipTcpSniffByNegativeCache(cacheKey, now) {

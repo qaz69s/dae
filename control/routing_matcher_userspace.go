@@ -11,6 +11,7 @@ import (
 	"net/netip"
 
 	"github.com/daeuniverse/dae/common/consts"
+	"github.com/daeuniverse/dae/component/fakeip"
 	"github.com/daeuniverse/dae/component/routing"
 	"github.com/daeuniverse/dae/pkg/trie"
 )
@@ -92,6 +93,10 @@ type routingMatcherFacts struct {
 	sourceIPSetBin string
 	macBin         string
 	domainBitmap   []uint32
+
+	// destFake marks a destination in a fake-ip range. Its address stands
+	// for a domain, not a host, so dip() conditions never match it.
+	destFake bool
 }
 
 type compiledRoutingMatch struct {
@@ -180,7 +185,10 @@ func (m *RoutingMatcher) newFacts(
 	}
 	// Gated on the compiled rule inventory: Prefix2bin128 churns a 128-byte
 	// string per call, so skip keys that no rule reads.
-	if m.needs.ipSetBin {
+	if m.needs.ipSetBin && fakeip.Enabled() {
+		facts.destFake = fakeip.IsFake(netip.AddrFrom16(destAddr).Unmap())
+	}
+	if m.needs.ipSetBin && !facts.destFake {
 		facts.ipSetBin = trie.Prefix2bin128(netip.PrefixFrom(netip.AddrFrom16(destAddr), 128))
 	}
 	if m.needs.sourceIPSetB {
@@ -212,6 +220,11 @@ func (m *RoutingMatcher) matchCompiledMatch(index int, match compiledRoutingMatc
 		var targetBin string
 		switch match.matchType {
 		case consts.MatchType_IpSet:
+			if facts.destFake {
+				// The real address behind a fake one is unknown; the
+				// domain rules decide. See InjectFakeIPPunt.
+				return false, nil
+			}
 			targetBin = facts.ipSetBin
 		case consts.MatchType_SourceIpSet:
 			targetBin = facts.sourceIPSetBin

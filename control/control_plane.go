@@ -31,6 +31,7 @@ import (
 	"github.com/daeuniverse/dae/common/netutils"
 	"github.com/daeuniverse/dae/component/daedns"
 	"github.com/daeuniverse/dae/component/dns"
+	"github.com/daeuniverse/dae/component/fakeip"
 	"github.com/daeuniverse/dae/component/outbound"
 	"github.com/daeuniverse/dae/component/outbound/dialer"
 	"github.com/daeuniverse/dae/component/routing"
@@ -867,6 +868,17 @@ func NewControlPlaneWithContextOptions(
 			log.Infof("Auto sniff-punt: injected %v -> %v before rule #%v; connections of this selector without kernel-space domain knowledge are sniffed and re-routed from the sniffed domain",
 				inj.Selector, consts.OutboundControlPlaneRouting.String(), inj.FallbackRuleIndex)
 		}
+	}
+	// Connections to fake-ip addresses are routed by their mapped domain in
+	// the control plane. Ranges of pools retained from an earlier generation
+	// are punted too, so connections made before a reload that changed or
+	// removed the fakeip upstream still reach their domain.
+	if _, err = dns.AcquireFakeIPPools(dnsConfig); err != nil {
+		return nil, err
+	}
+	if fakePrefixes := fakeip.Prefixes(); len(fakePrefixes) > 0 {
+		routingProgram.Rules = routing.InjectFakeIPPunt(routingProgram.Rules, fakePrefixes)
+		log.Infof("Fake-ip: connections to %v are routed by their mapped domain in the control plane", fakePrefixes)
 	}
 	policyEpoch := routing.PolicyEpoch(policyEpochSequence.Add(1))
 	policyIdentity, err := routing.NewPolicyIdentity(policyEpoch, routingProgram)
