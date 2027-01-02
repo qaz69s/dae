@@ -90,3 +90,26 @@ func TestFakeIPUpstreamRejectsBadOptions(t *testing.T) {
 		t.Fatalf("ParseRawUpstream: %v %v %v", scheme, port, err)
 	}
 }
+
+func TestFakeIPUpstreamsRejectOverlappingRanges(t *testing.T) {
+	for _, tc := range []struct {
+		upstreams string
+		ok        bool
+	}{
+		{`fakeip: 'fakeip://fakeip'
+		fakeip2: 'fakeip://other?inet4_range=198.18.0.0/15'`, true},
+		{`fakeip: 'fakeip://fakeip'
+		fakeip2: 'fakeip://other?inet4_range=10.99.0.0/16'`, true},
+		{`fakeip: 'fakeip://fakeip'
+		fakeip2: 'fakeip://other?inet4_range=198.18.0.0/16'`, false},
+		{`fakeip: 'fakeip://fakeip'
+		fakeip2: 'fakeip://other?inet6_range=fc00::/18'`, false},
+	} {
+		conf := parseDnsConfig(t, `alidns: 'udp://223.5.5.5:53'
+		`+tc.upstreams)
+		err := ValidateFakeIPUpstreams(&conf.Dns)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: ok=%v, err=%v", tc.upstreams, tc.ok, err)
+		}
+	}
+}
