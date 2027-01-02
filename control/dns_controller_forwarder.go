@@ -501,7 +501,20 @@ func (c *DnsController) dialSend(
 	// resolution state.
 	respMsg = c.applyPreferenceWait(respMsg)
 
-	if resolution.upstreamIndex.IsReserved() && c.log.IsLevelEnabled(logrus.DebugLevel) {
+	if resolution.dialArgument == nil && c.log.IsLevelEnabled(logrus.DebugLevel) {
+		// A synthesized answer (fakeip://) has no outbound or dialer to show.
+		var qname string
+		if len(respMsg.Question) > 0 {
+			qname = strings.ToLower(respMsg.Question[0].Name)
+			c.log.WithFields(logrus.Fields{
+				"_qname":   qname,
+				"qtype":    QtypeToString(respMsg.Question[0].Qtype),
+				"upstream": upstream.String(),
+				"pname":    ProcessName2String(req.routingResult.Pname[:]),
+				"mac":      Mac2String(req.routingResult.Mac[:]),
+			}).Debugf("%v <-> fakeip", RefineSourceToShow(req.realSrc, req.realDst.Addr()))
+		}
+	} else if resolution.upstreamIndex.IsReserved() && c.log.IsLevelEnabled(logrus.DebugLevel) {
 		var (
 			qname string
 			qtype string

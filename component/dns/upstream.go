@@ -18,6 +18,7 @@ import (
 
 	"github.com/daeuniverse/dae/common/consts"
 	"github.com/daeuniverse/dae/common/netutils"
+	"github.com/daeuniverse/dae/component/fakeip"
 )
 
 var (
@@ -41,6 +42,9 @@ const (
 	UpstreamScheme_HTTPS         UpstreamScheme = "https"
 	upstreamScheme_H3_Alias      UpstreamScheme = "http3"
 	UpstreamScheme_H3            UpstreamScheme = "h3"
+	// UpstreamScheme_Fakeip answers A (and optionally AAAA) queries with
+	// addresses from a fake-ip pool instead of asking a server.
+	UpstreamScheme_Fakeip UpstreamScheme = "fakeip"
 )
 
 func ParseRawUpstream(raw *url.URL) (scheme UpstreamScheme, hostname string, port uint16, path string, err error) {
@@ -72,6 +76,15 @@ func ParseRawUpstream(raw *url.URL) (scheme UpstreamScheme, hostname string, por
 		if __port == "" {
 			__port = "853"
 		}
+	case UpstreamScheme_Fakeip:
+		// Nothing is dialed: host and port only name the upstream.
+		__port = raw.Port()
+		if __port == "" {
+			__port = "53"
+		}
+		if _, err = fakeip.ParseURL(raw); err != nil {
+			return "", "", 0, "", err
+		}
 	default:
 		return "", "", 0, "", fmt.Errorf("unexpected scheme: %v", raw.Scheme)
 	}
@@ -90,12 +103,34 @@ type Upstream struct {
 	Port     uint16
 	Path     string
 	*netutils.Ip46
+	// FakeIP is the pool of a fakeip:// upstream; nil for every other scheme.
+	FakeIP *fakeip.Pool
+}
+
+// IsFakeIP reports whether the upstream synthesizes fake-ip answers.
+func (u *Upstream) IsFakeIP() bool {
+	return u != nil && u.Scheme == UpstreamScheme_Fakeip
 }
 
 func NewUpstream(ctx context.Context, upstream *url.URL, resolverNetwork string, resolveIp46 resolveUpstreamIp46Func) (up *Upstream, err error) {
 	scheme, hostname, port, path, err := ParseRawUpstream(upstream)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFormat, err)
+	}
+	if scheme == UpstreamScheme_Fakeip {
+		cfg, err := fakeip.ParseURL(upstream)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrFormat, err)
+		}
+		// The pool is process-wide and keyed by its ranges, so a reload
+		// with the same ranges gets the same pool and keeps every mapping.
+		return &Upstream{
+			Scheme:   scheme,
+			Hostname: hostname,
+			Port:     port,
+			Ip46:     &netutils.Ip46{},
+			FakeIP:   fakeip.Acquire(cfg),
+		}, nil
 	}
 
 	ip46 := &netutils.Ip46{}
@@ -154,6 +189,9 @@ func (u *Upstream) SupportedNetworks() (ipversions []consts.IpVersionStr, l4prot
 }
 
 func (u *Upstream) String() string {
+	if u.FakeIP != nil {
+		return string(u.Scheme) + "://" + net.JoinHostPort(u.Hostname, strconv.Itoa(int(u.Port))) + "?range=" + u.FakeIP.Config().Key()
+	}
 	return string(u.Scheme) + "://" + net.JoinHostPort(u.Hostname, strconv.Itoa(int(u.Port))) + u.Path
 }
 

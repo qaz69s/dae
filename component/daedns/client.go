@@ -54,7 +54,7 @@ func (r *Router) selectUpstream(ctx context.Context, upstreamName, host string, 
 		if !ok {
 			return nil, fmt.Errorf("dns upstream %q not found", upstreamName)
 		}
-		return upstreamResolver.GetUpstream(ctx)
+		return passthroughFakeIP(upstreamResolver.GetUpstream(ctx))
 	}
 	if r.requestMatcher == nil {
 		return nil, fmt.Errorf("dns request routing is not configured for %q", host)
@@ -70,7 +70,17 @@ func (r *Router) selectUpstream(ctx context.Context, upstreamName, host string, 
 	if int(upstreamIndex) < 0 || int(upstreamIndex) >= len(r.upstreamByIndex) {
 		return nil, fmt.Errorf("dns request routing selected unsupported action %q for %q", upstreamIndex.String(), host)
 	}
-	return r.upstreamByIndex[upstreamIndex].GetUpstream(ctx)
+	return passthroughFakeIP(r.upstreamByIndex[upstreamIndex].GetUpstream(ctx))
+}
+
+// passthroughFakeIP keeps dae's own lookups (node hosts, rule-provider
+// downloads) off the fakeip:// upstream: dae dials what it resolves, and a
+// fake address leads nowhere. Such lookups fall back to the base resolver.
+func passthroughFakeIP(upstream *componentdns.Upstream, err error) (*componentdns.Upstream, error) {
+	if err == nil && upstream.IsFakeIP() {
+		return nil, errPassthroughToBaseResolver
+	}
+	return upstream, err
 }
 
 func (r *Router) LookupIPAddr(ctx context.Context, upstreamName string, network string, host string) ([]net.IPAddr, error) {

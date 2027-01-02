@@ -751,6 +751,10 @@ func (c *DnsController) resolveDNSUpstream(
 		upstreamName = upstream.String()
 	}
 
+	if upstream.IsFakeIP() {
+		return resolveFakeIPUpstream(upstream, data)
+	}
+
 	// Select best dial arguments (outbound, dialer, l4proto, ipversion, etc.)
 	dialArg, err := c.runtime().chooseBestDnsDialer(ctx, dnsRequestSnapshotFromUDPRequest(req), upstream)
 	if err != nil {
@@ -823,5 +827,33 @@ func (c *DnsController) resolveDNSUpstream(
 		networkType:   networkType,
 		upstreamIndex: upstreamIndex,
 		dialArgument:  usedDialArg,
+	}, nil
+}
+
+// resolveFakeIPUpstream answers a query routed to a fakeip:// upstream from
+// its pool. Nothing is dialed, so no outbound or dialer is chosen and the
+// resolution carries no dial argument.
+//
+// The answer skips response routing on purpose: fake addresses come from a
+// reserved range (198.18.0.0/15 by default, which geoip:private contains), so
+// common response rules such as ip(geoip:private) -> reject would throw every
+// fake answer away or send the name to another upstream.
+func resolveFakeIPUpstream(upstream *dns.Upstream, data []byte) (*dnsUpstreamResolution, error) {
+	if upstream.FakeIP == nil {
+		return nil, fmt.Errorf("fakeip upstream %v has no pool", upstream.String())
+	}
+	var query dnsmessage.Msg
+	if err := query.Unpack(data); err != nil {
+		return nil, fmt.Errorf("fakeip: unpack DNS query: %w", err)
+	}
+	return &dnsUpstreamResolution{
+		response: upstream.FakeIP.Answer(&query),
+		networkType: &dialer.NetworkType{
+			L4Proto:         consts.L4ProtoStr_UDP,
+			IpVersion:       consts.IpVersionStr_4,
+			IsDns:           true,
+			UdpHealthDomain: dialer.UdpHealthDomainDns,
+		},
+		upstreamIndex: consts.DnsResponseOutboundIndex_Accept,
 	}, nil
 }

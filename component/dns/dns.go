@@ -136,9 +136,13 @@ func New(dns *config.Dns, opt *NewOption) (s *Dns, err error) {
 
 func (s *Dns) CheckUpstreamsFormat() error {
 	for _, upstream := range s.upstream {
-		_, hostname, _, _, err := ParseRawUpstream(upstream.Raw)
+		scheme, hostname, _, _, err := ParseRawUpstream(upstream.Raw)
 		if err != nil {
 			return err
+		}
+		if scheme == UpstreamScheme_Fakeip {
+			// Nothing is dialed, so the host needs no resolver.
+			continue
 		}
 		if _, err := netip.ParseAddr(hostname); err != nil && upstream.ResolveIp46 == nil {
 			return fmt.Errorf("dns upstream %q requires global.bootstrap_resolver because hostname %q is not an IP address", upstream.Raw.String(), hostname)

@@ -56,6 +56,12 @@ var (
 				fmt.Println(err)
 				os.Exit(1)
 			}
+			// fakeip:// upstreams are parsed when the control plane starts,
+			// so a bad option would otherwise only surface at `dae run`.
+			if err := dns.ValidateFakeIPUpstreams(&conf.Dns); err != nil {
+				fmt.Println(err)
+				os.Exit(1)
+			}
 			// dns.fixed_domain_ttl is the remaining run-path parse the DNS
 			// block owns: control.ParseFixedDomainTtl runs inside
 			// NewControlPlane and aborts the whole control plane on a bad

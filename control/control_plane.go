@@ -1491,7 +1491,9 @@ func (c *ControlPlane) dnsUpstreamReadyCallback(dnsUpstream *dns.Upstream) (err 
 			}
 		}
 	})
-	if dnsUpstream == nil {
+	if dnsUpstream == nil || dnsUpstream.IsFakeIP() {
+		// A fakeip:// upstream is never dialed, so its host needs no
+		// routing entry.
 		return nil
 	}
 
